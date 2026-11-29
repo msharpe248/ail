@@ -59,6 +59,9 @@ pass "check examples/coding_harness/main.ail"
 $AIL check examples/a2a_poker/table.ail >/dev/null || fail "check a2a_poker/table.ail"
 pass "check examples/a2a_poker/table.ail"
 
+$AIL check examples/a2a_poker_casino/casino.ail >/dev/null || fail "check a2a_poker_casino/casino.ail"
+pass "check examples/a2a_poker_casino/casino.ail"
+
 if $AIL check tests/bad_unbounded_cycle.ail >/dev/null 2>&1; then
     fail "bad_unbounded_cycle.ail should have been rejected"
 else
@@ -325,6 +328,18 @@ echo "$POKER_OUT" | grep -q 'Lucky Lou wins 540 chips with Pair of Aces!' || fai
 echo "$POKER_OUT" | grep -q 'Vega wins 540 chips with Two Pair (Jacks & Threes)!' || fail "poker hand 2 showdown ($POKER_OUT)"
 echo "$POKER_OUT" | grep -q '680 chips' || fail "poker standings ($POKER_OUT)"
 pass "examples/a2a_poker/ 3 live A2A HTTP servers, Agent Card discovery & Texas Hold'em showdown"
+
+echo "=== 15. 4-Agent A2A Poker Casino (examples/a2a_poker_casino/) ==="
+CASINO_OUT=$(AIL_CASINO_SEED=7 AIL_DEALER_SHIFT=2 $AIL run examples/a2a_poker_casino/casino.ail --env examples/a2a_poker_casino/mock.ail.env -- 3)
+echo "$CASINO_OUT" | grep -q 'Silent Dealer:' || fail "casino silent dealer header ($CASINO_OUT)"
+echo "$CASINO_OUT" | grep -q 'Sloane' || fail "casino silent dealer Sloane ($CASINO_OUT)"
+echo "$CASINO_OUT" | grep -q 'flirt→dealer' || fail "casino table talk flirt ($CASINO_OUT)"
+echo "$CASINO_OUT" | grep -q 'tantrum→dealer' || fail "casino table talk tantrum ($CASINO_OUT)"
+echo "$CASINO_OUT" | grep -q 'SHIFT CHANGE:' || fail "casino dealer shift rotation ($CASINO_OUT)"
+echo "$CASINO_OUT" | grep -q 'Evelyn' || fail "casino rotated dealer Evelyn ($CASINO_OUT)"
+echo "$CASINO_OUT" | grep -q "DEALER'S SECRET LEDGER:" || fail "casino dealer secret ledger ($CASINO_OUT)"
+echo "$CASINO_OUT" | grep -q 'subtle card slips' || fail "casino dealer sleight-of-hand ($CASINO_OUT)"
+pass "examples/a2a_poker_casino/ 4 live A2A HTTP servers, silent dealer card control, psychology & shift rotation"
 
 echo ""
 echo "All $PASS tests passed!"

@@ -105,7 +105,7 @@ ail version                               Print version
 | [`examples/`](examples/README.md) | Runnable single-file & multi-file examples ([`support_desk/`](examples/support_desk/README.md)), plus mock and Ollama `.ail.env` configs |
 | [`docs/`](docs/README.md) | Programming Guide, Standard Library Reference, Examples Index, and Language Spec |
 | [`syntax/`](syntax/README.md) | Editor syntax highlighting for Vim/Neovim, VS Code/Cursor, Emacs, Nano, and `bat` |
-| [`tests/`](tests/README.md) | End-to-end deterministic test suite (34 tests) and negative compile-time fixtures |
+| [`tests/`](tests/README.md) | End-to-end deterministic test suite (36 tests) and negative compile-time fixtures |
 
 ---
 
@@ -113,6 +113,6 @@ ail version                               Print version
 
 ```sh
 make check-examples    # Static verification of every example
-make test              # 26 deterministic compiler, runtime, multi-file, REPL, MCP, Agent, Flow, RAG, A2A & bundle tests
+make test              # 36 deterministic compiler, runtime, multi-file, REPL, MCP, Agent, Flow, RAG, A2A & bundle tests
 make test-ollama       # Live end-to-end Agent, System 1 decide, and SSE streaming tests against local Ollama
 ```

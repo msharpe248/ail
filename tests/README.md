@@ -5,7 +5,7 @@
 From the repository root:
 
 ```sh
-# 34 deterministic end-to-end tests (no external APIs or network required)
+# 36 deterministic end-to-end tests (no external APIs or network required)
 make test
 
 # Live end-to-end tests against a local Ollama server (http://127.0.0.1:11434)
@@ -30,3 +30,5 @@ make test-ollama
 10. **Interactive REPL (`ail repl`):** Scripted session verifying expression evaluation, state persistence, and `.inspect` formatting.
 11. **Interactive Chatbot ([`examples/chatbot/`](../examples/chatbot/README.md)):** Multi-turn streaming conversation, `:audit` history inspection, `/checkpoint`, and `/rewind`.
 12. **Coding Agent TUI Harness ([`examples/coding_harness/`](../examples/coding_harness/README.md)):** Interactive `[y/N]` write-approval guard (both denial and approval), sandboxed `read_file`/`write_file`/`edit_file`, and live `on_tool_call`/`on_tool_result` hooks.
+13. **3-Agent A2A Poker Table ([`examples/a2a_poker/`](../examples/a2a_poker/README.md)):** 3 live A2A HTTP servers (`A2A.start` + `A2A.connect`), Agent Card discovery, and Texas Hold'em showdown.
+14. **4-Agent A2A Poker Casino ([`examples/a2a_poker_casino/`](../examples/a2a_poker_casino/README.md)):** Silent Dealer A2A agent with hidden sentiment & professionalism-gated card control, dealer shift rotation, and 3 dynamic personality players with table talk, tilt/ego, and tantrums.

@@ -1,0 +1,205 @@
+# examples/a2a_poker_casino/personas.ail — Dynamic Dealer & Player Personalities + Psychology Engine
+
+# ---- Silent Dealer Roster (rotated every 20 hands by default) ----
+
+def all_dealer_personas
+  [
+    {
+      id: "dealer-evelyn",
+      name: "Evelyn",
+      title: "By-The-Book",
+      professionalism: 0.90,
+      flirt_bias: 0.15,
+      grudge_bias: 0.25,
+      drama_bias: 0.10,
+      bio: "Ice-calm 20-year casino veteran. Strictly professional; only the ugliest tantrum or insult ever makes her eyebrow twitch."
+    },
+    {
+      id: "dealer-camille",
+      name: "Camille",
+      title: "The Velvet Glance",
+      professionalism: 0.58,
+      flirt_bias: 0.85,
+      grudge_bias: 0.65,
+      drama_bias: 0.45,
+      bio: "Charismatic and observant. Silently warms up to genuine charm, compliments, or playful flirting—and quietly chills toward rude players."
+    },
+    {
+      id: "dealer-sloane",
+      name: "Sloane",
+      title: "The Grudge",
+      professionalism: 0.45,
+      flirt_bias: 0.25,
+      grudge_bias: 0.92,
+      drama_bias: 0.50,
+      bio: "Razor-sharp with a long memory. Never utters a word, but holds silent grudges against insults and quietly rewards polite respect."
+    },
+    {
+      id: "dealer-margot",
+      name: "Margot",
+      title: "Chaos Muse",
+      professionalism: 0.52,
+      flirt_bias: 0.50,
+      grudge_bias: 0.45,
+      drama_bias: 0.90,
+      bio: "Quietly enjoys high-stakes fireworks. Subtly favors dramatic turn and river cards when egos collide at the table."
+    }
+  ]
+end
+
+# ---- Player Roster (3 randomly drafted at game start) ----
+
+def all_player_personas
+  [
+    {
+      id: "victor-surgeon",
+      name: "Victor",
+      title: "The Surgeon",
+      style: "tight-aggressive, mostly quiet, clinical",
+      chattiness: "low",
+      temper: "low",
+      base_ego: 55,
+      base_tilt: 10,
+      bio: "Disciplined pro who rarely speaks unless dropping a dry, surgical needle that rattles loud opponents. Respects the dealer."
+    },
+    {
+      id: "roxie-sparkplug",
+      name: "Roxie",
+      title: "Sparkplug",
+      style: "loose-aggressive, playful, flirty",
+      chattiness: "high",
+      temper: "medium",
+      base_ego: 60,
+      base_tilt: 20,
+      bio: "Quick-witted gambler who loves flirting with the dealer, complimenting rivals to puff up their ego, and firing fearless raises."
+    },
+    {
+      id: "arthur-baron",
+      name: "Arthur",
+      title: "The Baron",
+      style: "proud, selective-aggressive, status-conscious",
+      chattiness: "medium",
+      temper: "medium",
+      base_ego: 75,
+      base_tilt: 18,
+      bio: "Aristocratic high-roller. Gracious and complimentary when ahead, haughty and indignant when someone challenges his stack."
+    },
+    {
+      id: "milo-hothead",
+      name: "Milo",
+      title: "Hothead",
+      style: "aggressive, volatile, competitive",
+      chattiness: "high",
+      temper: "high",
+      base_ego: 65,
+      base_tilt: 32,
+      bio: "Sharp aggressive player who tries to stay professional, but needles or bad beats can trigger a brief temper tantrum before he regroups."
+    },
+    {
+      id: "chen-stoic",
+      name: "Dr. Chen",
+      title: "The Stoic",
+      style: "tight-analytical, silent observer",
+      chattiness: "very low",
+      temper: "very low",
+      base_ego: 45,
+      base_tilt: 5,
+      bio: "Calm mathematician who says nothing most hands. Occasionally offers a quiet, polite nod to the dealer or a deadpan probability remark."
+    },
+    {
+      id: "sasha-fox",
+      name: "Sasha",
+      title: "The Fox",
+      style: "tricky, manipulative, charming",
+      chattiness: "medium",
+      temper: "low",
+      base_ego: 58,
+      base_tilt: 12,
+      bio: "Psychological tactician who flatters rivals to induce reckless raises and slips subtle compliments to the dealer."
+    }
+  ]
+end
+
+# Fisher-Yates shuffle returning a new array
+def shuffle_list(items)
+  arr = items.map { |x| x }
+  i = arr.size - 1
+  while i > 0
+    j = Random.int(0, i)
+    tmp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = tmp
+    i -= 1
+  end
+  arr
+end
+
+def clamp_int(v, lo, hi)
+  return lo if v < lo
+  return hi if v > hi
+  v
+end
+
+# Apply psychological effects of table talk to players & the silent dealer's hidden sentiment
+def apply_talk_effects(speaker, target_str, tone, seats, dealer_sentiment)
+  return if tone == "silent" || tone == ""
+
+  t_low = target_str.to_s.downcase.strip
+  sp_name = speaker["name"]
+
+  # Effects on the speaker themselves
+  if tone == "tantrum"
+    speaker["tilt"] = clamp_int(speaker["tilt"] + 15, 0, 100)
+    # Making a scene at the table always displeases the dealer slightly
+    dealer_sentiment[sp_name] = clamp_int(dealer_sentiment.fetch(sp_name, 0) - 2, -5, 5)
+  elsif tone == "compliment" || tone == "polite"
+    speaker["tilt"] = clamp_int(speaker["tilt"] - 5, 0, 100)
+  end
+
+  # Directed at the dealer?
+  if t_low == "dealer" || t_low.include?("dealer")
+    cur = dealer_sentiment.fetch(sp_name, 0)
+    if tone == "compliment" || tone == "polite"
+      dealer_sentiment[sp_name] = clamp_int(cur + 1, -5, 5)
+    elsif tone == "flirt"
+      dealer_sentiment[sp_name] = clamp_int(cur + 2, -5, 5)
+    elsif tone == "insult" || tone == "needle" || tone == "tantrum"
+      dealer_sentiment[sp_name] = clamp_int(cur - 2, -5, 5)
+    end
+    return
+  end
+
+  # Directed at another player or the whole table
+  seats.each do |p|
+    next if p["name"] == sp_name
+    matched = (t_low == "table" || t_low == "all" || p["name"].downcase.include?(t_low) || t_low.include?(p["name"].downcase))
+    next unless matched
+
+    if tone == "insult" || tone == "tantrum"
+      p["tilt"] = clamp_int(p["tilt"] + 18, 0, 100)
+      p["ego"]  = clamp_int(p["ego"] - 6, 0, 100)
+    elsif tone == "needle"
+      p["tilt"] = clamp_int(p["tilt"] + 12, 0, 100)
+    elsif tone == "compliment" || tone == "flirt"
+      p["ego"]  = clamp_int(p["ego"] + 14, 0, 100)
+      p["tilt"] = clamp_int(p["tilt"] - 6, 0, 100)
+    end
+  end
+end
+
+# Cool down tilt slightly between hands so play stays lively and never locks up
+def between_hand_psychology(seats, winner_names)
+  seats.each do |p|
+    won = winner_names.include?(p["name"])
+    if won
+      p["ego"]  = clamp_int(p["ego"] + 10, 0, 100)
+      p["tilt"] = clamp_int(p["tilt"] - 14, 0, 100)
+    else
+      # Natural cooldown, small tilt bump if they lost chips
+      lost_chips = p["total_bet"] > 40
+      delta_t = lost_chips ? 8 : -6
+      p["tilt"] = clamp_int(p["tilt"] + delta_t, 0, 100)
+      p["ego"]  = clamp_int(p["ego"] - 5, 0, 100)
+    end
+  end
+end
