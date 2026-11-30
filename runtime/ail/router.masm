@@ -1,0 +1,560 @@
+; ail.router - First-class tiered intent & agent router runtime (`router Name do ... end`)
+; Supports tiered resolution (cheapest/fastest first):
+;   1. Deterministic rules (`when: /regex/` or `when: ->(msg) { ... }`) -> :rule (confidence 1.0)
+;   2. Semantic vector similarity (`semantic $embedder[:name]` + `vec.cosine`) -> :semantic
+;   3. System 1 discriminative classification (`using $s1[:name]`) -> :s1
+;   4. Confidence-gated fallback (`fallback Target`) -> :fallback
+; Targets may be Agents, Flows, Tools, Closures, nested Routers, or remote `$a2a[:name]` resources.
+
+.module ail.router
+.import ail.core as core
+.import ail.s1 as s1
+.import ail.vector as vecmod
+.import ail.a2a as a2amod
+.export init, mk_router
+
+inited:     .i64 0
+router_cls: .zero 8
+
+; ---- Helpers ----
+
+.func extract_res_name(ref v) -> ref
+    bz.r v, ret_null
+    bisa v, core.AilResource, is_res
+    call core.to_str (v) -> (R1)
+    ret R1
+is_res:
+    ret v->core.AilResource.name
+ret_null:
+    ret null
+.endf
+
+.func get_threshold(ref fields) -> f64
+    mhas I0, fields, "confidence"
+    bz I0, ret_def
+    mget.r R1, fields, "confidence", null
+    bz.r R1, ret_def
+    call core.to_f64 (R1) -> (F0)
+    ret F0
+ret_def:
+    ret 0.5
+.endf
+
+; Check a single route's `when` matcher (AilRegex or callable predicate)
+.func check_when_rule(ref matcher, ref msg_str) -> i64
+    bz.r matcher, ret_no
+    bisa matcher, core.AilRegex, is_re
+    ; Callable predicate ->(msg) { ... }
+    lnew R2
+    lpush R2, msg_str
+    call core.call_val (matcher, R2, null) -> (R3)
+    call core.is_truthy (R3) -> (I0)
+    ret I0
+is_re:
+    ncall "regex.compile" (matcher->core.AilRegex.pattern, matcher->core.AilRegex.flags) -> (R2)
+    ncall "regex.test" (R2, msg_str) -> (I0)
+    ret I0
+ret_no:
+    ret 0
+.endf
+
+; Ensure semantic embeddings for all routes are cached in fields["_emb_cache"]
+.func ensure_route_embeddings(ref fields, ref emb_name, ref routes) -> ref
+    mhas I0, fields, "_emb_cache"
+    bz I0, build_cache
+    mget.r R3, fields, "_emb_cache", null
+    bnz.r R3, ret_cache
+build_cache:
+    lnew R3
+    len I1, routes
+    mov I2, 0
+loop:
+    bge I2, I1, store_cache
+    mov R4, routes[I2]
+    inc I2
+    mget.r R5, R4, "name", ""
+    mget.r R6, R4, "description", null
+    bz.r R6, only_name
+    call core.to_str (R6) -> (R7)
+    strcat R8, R5, ": ", R7
+    jmp do_emb
+only_name:
+    mov R8, R5
+do_emb:
+    call vecmod.embed_text (emb_name, R8) -> (R9)
+    lpush R3, R9
+    jmp loop
+store_cache:
+    mset fields, "_emb_cache", R3
+ret_cache:
+    ret R3
+.endf
+
+; Find a route map by name string in routes list (or null)
+.func find_route_by_name(ref routes, ref name_str) -> ref
+    len I0, routes
+    mov I1, 0
+1:  bge I1, I0, 2f
+    mov R2, routes[I1]
+    inc I1
+    mget.r R3, R2, "name", ""
+    strcmp I2, R3, name_str
+    bnz I2, 1b
+    ret R2
+2:  ret null
+.endf
+
+; Build a normalized match result Hash
+.func mk_match_hash(ref route_name, ref target, f64 conf, ref via_name, ref scores) -> ref
+    mnew R4
+    call core.mk_sym (route_name) -> (R5)
+    mset R4, "route", R5
+    mset R4, "target", target
+    call core.mk_float (conf) -> (R6)
+    mset R4, "confidence", R6
+    call core.mk_sym (via_name) -> (R7)
+    mset R4, "via", R7
+    mset R4, "scores", scores
+    ret R4
+.endf
+
+; Build System 1 decide schema JSON for the router's routes
+.func build_s1_schema(ref routes) -> ref
+    lnew R1                           ; option names
+    bufnew R2, 0                      ; description summary
+    len I0, routes
+    mov I1, 0
+1:  bge I1, I0, 2f
+    mov R3, routes[I1]
+    inc I1
+    mget.r R4, R3, "name", ""
+    lpush R1, R4
+    bz I1, 1b
+    mget.r R5, R3, "description", null
+    bz.r R5, 1b
+    call core.to_str (R5) -> (R6)
+    len I2, R2
+    bz I2, 3f
+    bufcat R2, "; "
+3:  bufcat R2, R4
+    bufcat R2, ": "
+    bufcat R2, R6
+    jmp 1b
+2:  mnew R7
+    mset R7, "kind", "choice"
+    mset R7, "options", R1
+    strcat R8, R2
+    len I3, R8
+    bz I3, 4f
+    mset R7, "description", R8
+4:  mnew R9
+    mset R9, "route", R7
+    mnew R10
+    mset R10, "properties", R9
+    ncall "json.stringify" (R10, 0) -> (R11)
+    ret R11
+.endf
+
+; ---- Core Tiered Match Algorithm ----
+; Evaluates:
+;   Tier 1: `when:` rules (regex / closure) -> :rule (1.0)
+;   Tier 2: `semantic` embedder (`vec.cosine`) -> :semantic
+;   Tier 3: `using` System 1 (`s1.run_decide`) -> :s1
+;   Tier 4: `fallback` -> :fallback
+.func do_match(ref router_obj, ref msg_val) -> ref
+    mov R2, router_obj->core.AilObj.fields
+    call core.to_str (msg_val) -> (R3)        ; msg_str
+    mget.r R4, R2, "routes", null
+    mnew R5                                   ; scores map (route_name -> AilFloat)
+    call get_threshold (R2) -> (F0)           ; threshold
+    mov F1, 0.0                               ; best_conf seen so far
+
+    ; -- Tier 1: Deterministic `when:` rules --
+    bz.r R4, tier_fallback
+    len I0, R4
+    mov I1, 0
+t1_loop:
+    bge I1, I0, tier_semantic
+    mov R6, R4[I1]
+    inc I1
+    mhas I2, R6, "when"
+    bz I2, t1_loop
+    mget.r R7, R6, "when", null
+    call check_when_rule (R7, R3) -> (I3)
+    bz I3, t1_loop
+    mget.r R8, R6, "name", ""
+    mget.r R9, R6, "target", null
+    call core.mk_float (1.0) -> (R10)
+    mset R5, R8, R10
+    call mk_match_hash (R8, R9, 1.0, "rule", R5) -> (R11)
+    ret R11
+
+    ; -- Tier 2: Semantic vector matching (`semantic $embedder[:name]`) --
+tier_semantic:
+    mhas I4, R2, "semantic"
+    bz I4, tier_s1
+    mget.r R12, R2, "semantic", null
+    bz.r R12, tier_s1
+    bz I0, tier_s1
+    call extract_res_name (R12) -> (R13)
+    call ensure_route_embeddings (R2, R13, R4) -> (R14)
+    call vecmod.embed_text (R13, R3) -> (R15)
+
+    mov R16, null                     ; best route map
+    mov F2, -1.0                      ; best cosine score
+    mov I5, 0
+t2_loop:
+    bge I5, I0, t2_done
+    mov R6, R4[I5]
+    mov R17, R14[I5]
+    inc I5
+    ncall "vec.cosine" (R15, R17) -> (F3)
+    mget.r R8, R6, "name", ""
+    call core.mk_float (F3) -> (R10)
+    mset R5, R8, R10
+    ble F3, F2, t2_loop
+    mov F2, F3
+    mov R16, R6
+    jmp t2_loop
+t2_done:
+    ble F2, F1, 1f
+    mov F1, F2
+1:  bz.r R16, tier_s1
+    blt F2, F0, tier_s1
+    mget.r R8, R16, "name", ""
+    mget.r R9, R16, "target", null
+    call mk_match_hash (R8, R9, F2, "semantic", R5) -> (R11)
+    ret R11
+
+    ; -- Tier 3: System 1 `decide` classification (`using $s1[:name]`) --
+tier_s1:
+    mhas I6, R2, "using"
+    bz I6, tier_fallback
+    mget.r R18, R2, "using", null
+    bz.r R18, tier_fallback
+    bz I0, tier_fallback
+    call build_s1_schema (R4) -> (R19)
+    call s1.run_decide (R18, R3, R19) -> (R20)
+    mget.r R21, R20->core.AilObj.fields, "route", null
+    bz.r R21, tier_fallback
+    bnisa R21, core.AilDecideVal, tier_fallback
+    mov R22, R21->core.AilDecideVal.value
+    call core.to_str (R22) -> (R23)   ; predicted route name
+    mov F4, R21->core.AilDecideVal.confidence
+    call core.mk_float (F4) -> (R10)
+    mset R5, R23, R10
+    ble F4, F1, 2f
+    mov F1, F4
+2:  blt F4, F0, tier_fallback
+    call find_route_by_name (R4, R23) -> (R24)
+    bz.r R24, tier_fallback
+    mget.r R9, R24, "target", null
+    call mk_match_hash (R23, R9, F4, "s1", R5) -> (R11)
+    ret R11
+
+    ; -- Tier 4: Fallback --
+tier_fallback:
+    mhas I7, R2, "fallback"
+    bz I7, no_match_err
+    mget.r R25, R2, "fallback", null
+    bz.r R25, no_match_err
+    call mk_match_hash ("fallback", R25, F1, "fallback", R5) -> (R11)
+    ret R11
+
+no_match_err:
+    mget.r R26, R2, "name", "Router"
+    strcat R27, "Router '", R26, "' found no matching route and has no fallback"
+    call core.mk_exc ("RouterError", R27) -> (R28)
+    throw R28
+.endf
+
+; ---- Ranked Top-K Match (`match_all(msg, top_k: 2, min_score: 0.0)`) ----
+
+.func do_match_all(ref router_obj, ref msg_val, ref opts) -> ref
+    mov R3, router_obj->core.AilObj.fields
+    call core.to_str (msg_val) -> (R4)
+    mget.r R5, R3, "routes", null
+    lnew R6                           ; result list of match hashes
+    bz.r R5, ret_list
+
+    mov I0, 0                         ; top_k (0 = unlimited)
+    mov F0, 0.0                       ; min_score
+    bz.r opts, score_routes
+    typeof I1, opts
+    bne I1, 6, score_routes
+    mhas I2, opts, "top_k"
+    bz I2, 1f
+    mget.r R7, opts, "top_k", null
+    call core.to_i64 (R7) -> (I0)
+1:  mhas I2, opts, "min_score"
+    bz I2, score_routes
+    mget.r R7, opts, "min_score", null
+    call core.to_f64 (R7) -> (F0)
+
+score_routes:
+    ; Compute optional semantic query vector once
+    mov R8, null                      ; emb_cache
+    mov R9, null                      ; query_vec
+    mhas I3, R3, "semantic"
+    bz I3, eval_all
+    mget.r R10, R3, "semantic", null
+    bz.r R10, eval_all
+    call extract_res_name (R10) -> (R11)
+    call ensure_route_embeddings (R3, R11, R5) -> (R8)
+    call vecmod.embed_text (R11, R4) -> (R9)
+
+eval_all:
+    lnew R12                          ; raw scored entries [{score_f64, match_hash}]
+    len I4, R5
+    mov I5, 0
+ea_loop:
+    bge I5, I4, sort_entries
+    mov R13, R5[I5]
+    mov I6, I5
+    inc I5
+    mov F1, 0.0
+    mov R14, "semantic"
+    mhas I7, R13, "when"
+    bz I7, ea_sem
+    mget.r R15, R13, "when", null
+    call check_when_rule (R15, R4) -> (I8)
+    bz I8, ea_sem
+    mov F1, 1.0
+    mov R14, "rule"
+    jmp ea_add
+ea_sem:
+    bz.r R8, ea_check_min
+    mov R16, R8[I6]
+    ncall "vec.cosine" (R9, R16) -> (F1)
+ea_check_min:
+    blt F1, F0, ea_loop
+ea_add:
+    mget.r R17, R13, "name", ""
+    mget.r R18, R13, "target", null
+    mnew R19
+    call core.mk_float (F1) -> (R20)
+    mset R19, R17, R20
+    call mk_match_hash (R17, R18, F1, R14, R19) -> (R21)
+    mnew R22
+    mset R22, "s", F1
+    mset R22, "h", R21
+    lpush R12, R22
+    jmp ea_loop
+
+    ; Simple selection-order extraction by descending score (N <= 128)
+sort_entries:
+    len I9, R12
+    mov I10, 0
+sel_outer:
+    bge I10, I9, ret_list
+    bz I0, 2f
+    bge I10, I0, ret_list
+2:  mov I11, -1
+    mov F2, -999.0
+    mov I12, 0
+sel_inner:
+    bge I12, I9, sel_pick
+    mov R23, R12[I12]
+    bz.r R23, sel_next
+    mget F3, R23, "s", -999.0
+    ble F3, F2, sel_next
+    mov F2, F3
+    mov I11, I12
+sel_next:
+    inc I12
+    jmp sel_inner
+sel_pick:
+    blt I11, 0, ret_list
+    mov R24, R12[I11]
+    mov R12[I11], null
+    mget.r R25, R24, "h", null
+    lpush R6, R25
+    inc I10
+    jmp sel_outer
+
+ret_list:
+    ret R6
+.endf
+
+; ---- Target Dispatch (Agent, Flow, nested Router, Tool, Closure, or remote $a2a[:name]) ----
+
+.func invoke_target(ref target, ref msg_val, ref opts, ref block, i64 want_stream) -> ref
+    bz.r target, bad_tgt
+
+    ; 1. Remote A2A resource ($a2a[:name]) -> connect and send!
+    bnisa target, core.AilResource, chk_obj
+    mov R4, target->core.AilResource.kind
+    strcmp I1, R4, "a2a"
+    bnz I1, bad_tgt
+    lnew R5
+    lpush R5, target
+    call a2amod.connect_obj (R5) -> (R6)
+    lnew R7
+    lpush R7, msg_val
+    call core.send_msg (R6, "send", R7, null) -> (R8)
+    bz want_stream, ret_a2a
+    bz.r block, ret_a2a
+    lnew R9
+    lpush R9, R8
+    call core.call_val (block, R9, null) -> (R10)
+ret_a2a:
+    ret R8
+
+chk_obj:
+    bnisa target, core.AilObj, chk_callable
+    lnew R5
+    lpush R5, msg_val
+    bz.r opts, 1f
+    lpush R5, opts
+1:  bz want_stream, do_obj_run
+    ; Try .stream if target is Agent or Router
+    mov R6, target->core.AilObj.klass
+    bz.r R6, do_obj_run_yield
+    mov R7, R6->core.AilClass.name
+    strcmp I1, R7, "Agent"
+    bz I1, do_obj_stream
+    strcmp I1, R7, "Router"
+    bnz I1, do_obj_run_yield
+do_obj_stream:
+    call core.send_msg (target, "stream", R5, block) -> (R8)
+    ret R8
+do_obj_run_yield:
+    call core.send_msg (target, "run", R5, null) -> (R8)
+    bz.r block, ret_obj
+    call core.to_str (R8) -> (R9)
+    lnew R10
+    lpush R10, R9
+    call core.call_val (block, R10, null) -> (R11)
+ret_obj:
+    ret R8
+do_obj_run:
+    call core.send_msg (target, "run", R5, block) -> (R8)
+    ret R8
+
+chk_callable:
+    lnew R5
+    lpush R5, msg_val
+    call core.call_val (target, R5, null) -> (R8)
+    bz want_stream, ret_call
+    bz.r block, ret_call
+    call core.to_str (R8) -> (R9)
+    lnew R10
+    lpush R10, R9
+    call core.call_val (block, R10, null) -> (R11)
+ret_call:
+    ret R8
+
+bad_tgt:
+    call core.mk_exc ("RouterError", "matched route target is not runnable") -> (R12)
+    throw R12
+.endf
+
+; ---- Router AilClass Methods ----
+
+.func rt_name_m(ref self_v, ref args, ref block) -> ref
+    mget.r R3, self_v->core.AilObj.fields, "name", "Router"
+    ret R3
+.endf
+
+.func rt_routes_m(ref self_v, ref args, ref block) -> ref
+    lnew R3
+    mget.r R4, self_v->core.AilObj.fields, "routes", null
+    bz.r R4, 9f
+    len I0, R4
+    mov I1, 0
+1:  bge I1, I0, 9f
+    mov R5, R4[I1]
+    inc I1
+    mnew R6
+    mget.r R7, R5, "name", ""
+    call core.mk_sym (R7) -> (R8)
+    mset R6, "name", R8
+    mget.r R9, R5, "description", ""
+    call core.to_str (R9) -> (R10)
+    mset R6, "description", R10
+    lpush R3, R6
+    jmp 1b
+9:  ret R3
+.endf
+
+.func rt_match_m(ref self_v, ref args, ref block) -> ref
+    mov R3, ""
+    len I0, args
+    bz I0, 1f
+    mov R3, args[0]
+1:  call do_match (self_v, R3) -> (R4)
+    ret R4
+.endf
+
+.func rt_match_all_m(ref self_v, ref args, ref block) -> ref
+    mov R3, ""
+    mov R4, null
+    len I0, args
+    bz I0, 1f
+    mov R3, args[0]
+    blt I0, 2, 1f
+    mov R4, args[1]
+1:  call do_match_all (self_v, R3, R4) -> (R5)
+    ret R5
+.endf
+
+.func rt_run_m(ref self_v, ref args, ref block) -> ref
+    mov R3, ""
+    mov R4, null
+    len I0, args
+    bz I0, 1f
+    mov R3, args[0]
+    blt I0, 2, 1f
+    mov R4, args[1]
+1:  call do_match (self_v, R3) -> (R5)
+    mget.r R6, R5, "target", null
+    call invoke_target (R6, R3, R4, block, 0) -> (R7)
+    ret R7
+.endf
+
+.func rt_stream_m(ref self_v, ref args, ref block) -> ref
+    mov R3, ""
+    mov R4, null
+    len I0, args
+    bz I0, 1f
+    mov R3, args[0]
+    blt I0, 2, 1f
+    mov R4, args[1]
+1:  call do_match (self_v, R3) -> (R5)
+    mget.r R6, R5, "target", null
+    call invoke_target (R6, R3, R4, block, 1) -> (R7)
+    ret R7
+.endf
+
+; ---- Module Init & Constructor ----
+
+.func init
+    bnz @inited, 9f
+    call core.mk_class ("Router", null) -> (R0)
+    closure rt_name_m () -> (R1)
+    call core.class_def_method (R0, "name", R1)
+    closure rt_routes_m () -> (R2)
+    call core.class_def_method (R0, "routes", R2)
+    closure rt_match_m () -> (R3)
+    call core.class_def_method (R0, "match", R3)
+    closure rt_match_all_m () -> (R4)
+    call core.class_def_method (R0, "match_all", R4)
+    closure rt_run_m () -> (R5)
+    call core.class_def_method (R0, "run", R5)
+    closure rt_run_m () -> (R6)
+    call core.class_def_method (R0, "call", R6)
+    closure rt_stream_m () -> (R7)
+    call core.class_def_method (R0, "stream", R7)
+    mov @router_cls, R0
+    mov @inited, 1
+9:  ret
+.endf
+
+.func mk_router(ref fields) -> ref
+    bnz @inited, 1f
+    call init ()
+1:  mov R1, @router_cls
+    call core.mk_obj (R1) -> (R2)
+    mov R2->core.AilObj.fields, fields
+    ret R2
+.endf

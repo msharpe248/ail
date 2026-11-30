@@ -253,6 +253,7 @@ static bool compile_source_str(const char *display_name, const char *src, size_t
         out_sema->guard_len = sema.guard_len;
         out_sema->agent_len = sema.agent_len;
         out_sema->flow_len = sema.flow_len;
+        out_sema->router_len = sema.router_len;
         out_sema->mcp_len = sema.mcp_len;
         out_sema->a2a_len = sema.a2a_len;
         out_sema->binding_len = sema.binding_len;
@@ -291,6 +292,7 @@ static bool compile_file(const char *in_path, bool emit_code, StrBuf *out_masm, 
         out_sema->guard_len = sema.guard_len;
         out_sema->agent_len = sema.agent_len;
         out_sema->flow_len = sema.flow_len;
+        out_sema->router_len = sema.router_len;
         out_sema->mcp_len = sema.mcp_len;
         out_sema->a2a_len = sema.a2a_len;
         out_sema->binding_len = sema.binding_len;
@@ -509,9 +511,9 @@ int main(int argc, char **argv) {
         if (argc < 3) { usage(); return 1; }
         SemaInfo info;
         if (!compile_file(argv[2], false, NULL, &info)) return 1;
-        printf("ok: %s (bindings=%zu, schemas=%zu, tools=%zu, guards=%zu, agents=%zu, flows=%zu, mcp=%zu, a2a=%zu)\n",
+        printf("ok: %s (bindings=%zu, schemas=%zu, tools=%zu, guards=%zu, agents=%zu, flows=%zu, routers=%zu, mcp=%zu, a2a=%zu)\n",
                argv[2], info.binding_len, info.schema_len, info.tool_len, info.guard_len,
-               info.agent_len, info.flow_len, info.mcp_len, info.a2a_len);
+               info.agent_len, info.flow_len, info.router_len, info.mcp_len, info.a2a_len);
         return 0;
     }
 

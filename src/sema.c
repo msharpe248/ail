@@ -356,8 +356,50 @@ static void check_expr_walk(Sema *s, Node *n) {
         case ND_RETRY:
             for (size_t i = 0; i < n->u.retry_nd.body.len; i++) check_expr_walk(s, n->u.retry_nd.body.items[i]);
             break;
+        case ND_ROUTER:
+            check_expr_walk(s, n->u.router_nd.using_s1);
+            check_expr_walk(s, n->u.router_nd.semantic_emb);
+            check_expr_walk(s, n->u.router_nd.confidence);
+            check_expr_walk(s, n->u.router_nd.fallback);
+            for (size_t i = 0; i < n->u.router_nd.route_len; i++) {
+                check_expr_walk(s, n->u.router_nd.routes[i].target);
+                check_expr_walk(s, n->u.router_nd.routes[i].description);
+                check_expr_walk(s, n->u.router_nd.routes[i].when_expr);
+            }
+            break;
         default:
             break;
+    }
+}
+
+static void verify_router(Sema *s, Node *rt) {
+    const char *rname = rt->u.router_nd.name;
+    size_t n = rt->u.router_nd.route_len;
+    if (n == 0 && !rt->u.router_nd.fallback) {
+        diag_error(s->diags, rt->span, "router '%s' must declare at least one 'route' or 'fallback'", rname);
+    }
+    for (size_t i = 0; i < n; i++) {
+        for (size_t j = i + 1; j < n; j++) {
+            if (strcmp(rt->u.router_nd.routes[i].name, rt->u.router_nd.routes[j].name) == 0) {
+                diag_error(s->diags, rt->u.router_nd.routes[j].span,
+                           "router '%s' defines duplicate route ':%s'",
+                           rname, rt->u.router_nd.routes[j].name);
+            }
+        }
+    }
+    Node *conf = rt->u.router_nd.confidence;
+    if (conf && conf->kind == ND_FLOAT) {
+        if (conf->u.fval.val < 0.0 || conf->u.fval.val > 1.0) {
+            diag_error(s->diags, conf->span,
+                       "router '%s' confidence %.2f must be between 0.0 and 1.0",
+                       rname, conf->u.fval.val);
+        }
+    } else if (conf && conf->kind == ND_INT) {
+        if (conf->u.ival.val < 0 || conf->u.ival.val > 1) {
+            diag_error(s->diags, conf->span,
+                       "router '%s' confidence %lld must be between 0.0 and 1.0",
+                       rname, (long long)conf->u.ival.val);
+        }
     }
 }
 
@@ -365,9 +407,9 @@ bool sema_analyze(Node *program, Arena *arena, DiagList *diags, SemaInfo *out) {
     memset(out, 0, sizeof(*out));
     Sema s = { .arena = arena, .diags = diags, .info = out };
 
-    Node *schemas[256], *tools[256], *guards[256], *agents[256], *flows[256], *mcps[64], *a2as[64];
+    Node *schemas[256], *tools[256], *guards[256], *agents[256], *flows[256], *routers[256], *mcps[64], *a2as[64];
     BindingReq binds[256];
-    size_t sl = 0, tl = 0, gl = 0, al = 0, fl = 0, ml = 0, a2l = 0, bl = 0;
+    size_t sl = 0, tl = 0, gl = 0, al = 0, fl = 0, rtl = 0, ml = 0, a2l = 0, bl = 0;
 
     /* Pass 1: Collect top-level declarations */
     for (size_t i = 0; i < program->u.block.stmts.len; i++) {
@@ -413,6 +455,9 @@ bool sema_analyze(Node *program, Arena *arena, DiagList *diags, SemaInfo *out) {
             case ND_FLOW:
                 if (fl < 256) flows[fl++] = st;
                 break;
+            case ND_ROUTER:
+                if (rtl < 256) routers[rtl++] = st;
+                break;
             case ND_MCP_SERVER:
                 if (ml < 64) mcps[ml++] = st;
                 break;
@@ -443,6 +488,10 @@ bool sema_analyze(Node *program, Arena *arena, DiagList *diags, SemaInfo *out) {
     out->flows = (Node **)arena_alloc(arena, (fl ? fl : 1) * sizeof(Node *));
     if (fl) memcpy(out->flows, flows, fl * sizeof(Node *));
     out->flow_len = fl;
+
+    out->routers = (Node **)arena_alloc(arena, (rtl ? rtl : 1) * sizeof(Node *));
+    if (rtl) memcpy(out->routers, routers, rtl * sizeof(Node *));
+    out->router_len = rtl;
 
     out->mcp_servers = (Node **)arena_alloc(arena, (ml ? ml : 1) * sizeof(Node *));
     if (ml) memcpy(out->mcp_servers, mcps, ml * sizeof(Node *));
@@ -494,6 +543,10 @@ bool sema_analyze(Node *program, Arena *arena, DiagList *diags, SemaInfo *out) {
 
     for (size_t i = 0; i < fl; i++) {
         verify_flow(&s, out->flows[i]);
+    }
+
+    for (size_t i = 0; i < rtl; i++) {
+        verify_router(&s, out->routers[i]);
     }
 
     for (size_t i = 0; i < al; i++) {

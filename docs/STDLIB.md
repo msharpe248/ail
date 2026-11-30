@@ -234,17 +234,20 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 | `ToolError` | Tool invocation failure |
 | `EmbedderError` / `VectorError` | Embedding API error or dimension mismatch |
 | `FlowError` | Invalid flow execution state |
+| `RouterError` | No matching route (and no `fallback`) or non-runnable route target |
 
 ---
 
 ## 6. `.ail.env` Configuration Reference
 
 ```properties
-# Generative LLM (driver: "openai" | "ollama" | "anthropic" | "mock")
+# Generative LLM (driver: "openai" | "ollama" | "anthropic" | "mock" | "router")
 # Optional fields for thinking models (e.g. Ollama gemma4/qwen3): "think": false, "reasoning_effort": "none"|"low"|"medium"|"high"
 llm.fast = {"driver": "openai", "url": "http://127.0.0.1:11434/v1", "model": "gemma4:31b-mlx", "think": false, "reasoning_effort": "none", "timeout_ms": 120000}
 secret llm.claude = {"driver": "anthropic", "model": "claude-sonnet-4-20250514", "api_key": "${ANTHROPIC_API_KEY}"}
 llm.test = {"driver": "mock", "reply": "hello"}
+# Model / LLM Router with declarative rules (has_tools, chars_gt, turns_gt, match) + automatic failover:
+llm.auto = {"driver": "router", "routes": [{"when": "has_tools", "model": "llm.claude"}, {"when": "chars_gt", "value": 800, "model": "llm.claude"}, {"when": "match", "pattern": "architect|debug", "flags": "i", "model": "llm.claude"}], "default": "llm.fast", "fallback": ["llm.claude", "llm.test"]}
 
 # System 1 model (driver: "jev" | "openai" | "mock")
 secret s1.router = {"driver": "jev", "url": "https://api.typesafe.ai/v1", "api_key": "${JEV_API_KEY}"}

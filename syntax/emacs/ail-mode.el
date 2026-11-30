@@ -29,7 +29,7 @@
             "if" "elsif" "else" "unless" "case" "when" "while" "until" "for" "in" "do"
             "begin" "rescue" "ensure" "raise" "return" "break" "next" "yield"
             "and" "or" "not"
-            "schema" "tool" "guard" "skill" "decide" "agent" "flow"
+            "schema" "tool" "guard" "skill" "decide" "agent" "flow" "router"
             "within" "retry_up_to" "mcp_server" "a2a_agent")
           'words)
          'font-lock-keyword-face)
@@ -66,7 +66,7 @@
          'font-lock-type-face)
    ;; Function & class/AI construct names
    '("\\<def\\s-+\\([a-zA-Z_][a-zA-Z0-9_]*[?!]?\\)" 1 font-lock-function-name-face)
-   '("\\<\\(?:class\\|module\\|schema\\|guard\\|agent\\|flow\\)\\s-+\\([A-Z][a-zA-Z0-9_]*\\)"
+   '("\\<\\(?:class\\|module\\|schema\\|guard\\|agent\\|flow\\|router\\)\\s-+\\([A-Z][a-zA-Z0-9_]*\\)"
      1 font-lock-type-face)
    ;; Symbols, keyword labels, ivars, typed resource registries, flow arrow
    '("@[a-zA-Z_][a-zA-Z0-9_]*" . font-lock-variable-name-face)

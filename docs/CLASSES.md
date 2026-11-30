@@ -538,6 +538,32 @@ Client and embedded server API for Agent-to-Agent (A2A) HTTP communication (`/.w
 | `cl.get_task(id)` | `Hash` | Fetches task status/result via `tasks/get` |
 | `cl.cancel(id)` | `Hash` | Cancels a task via `tasks/cancel` |
 
+### `Router` (`router Name do ... end`)
+First-class tiered intent & agent dispatcher compiled from `router Name do ... end`.
+- **Resolution tiers (fastest/cheapest first):**
+  1. Deterministic `when:` rules (`Regex` or `->(msg) { ... }` predicate) → `via: :rule`, `confidence: 1.0`
+  2. `semantic $embedder[:name]` cosine similarity against lazily cached route embeddings → `via: :semantic`
+  3. `using $s1[:name]` System 1 classification (`decide`) → `via: :s1`
+  4. `fallback Target` when below `confidence` threshold (default `0.5`) → `via: :fallback`
+- **Supported targets:** `Agent`, `Flow`, `Tool`, `Closure`, nested `Router`, or remote `$a2a[:name]` (auto-connects and sends via A2A HTTP).
+- **Composable:** Implements `.call` and `.run`, so a `Router` plugs directly into `-->`, `|`, `&`, `a2a_agent ... handler`, and `A2A.start(...)`.
+
+| Method | Returns | Description |
+|---|---|---|
+| `.name` | `String` | Router name |
+| `.routes` | `Array[Hash]` | Declared routes (`[{"name" => :billing, "description" => "..."}, ...]`) |
+| `.match(msg)` | `Hash` | Evaluates tiers without executing the target; returns `{"route", "target", "confidence", "via", "scores"}` |
+| `.match_all(msg, top_k: nil, min_score: 0.0)` | `Array[Hash]` | Ranked multi-route matches for fan-out workflows |
+| `.run(msg, opts?)` / `.call(msg, opts?)` | `Any` | Matches and dispatches to the winning target (raises `RouterError` if unmatched with no `fallback`) |
+| `.stream(msg, opts?) { \|tok\| ... }` | `Any` | Matches and streams through target `Agent`/`Router` (or runs and yields result for non-streaming targets) |
+
+### `LLM` (Model Router Observability)
+When an `$llm[:name]` binding uses `"driver": "router"` in `.ail.env` (routing dynamically by `has_tools`, `chars_gt`, `turns_gt`, or regex `match` with ordered automatic `fallback` on `LLMError`), agents work with zero code changes:
+
+| Method | Returns | Description |
+|---|---|---|
+| `LLM.last_route` | `String` / `nil` | Name of the `$llm` binding that handled the most recent LLM call (e.g. `"fast"`, `"reasoning"`, `"backup"`) |
+
 ---
 
 ## 9. Exception Classes
@@ -567,3 +593,4 @@ Catch-all base classes: `StandardError` and `Exception` match any raised error (
 | `ToolError` | Tool invocation failure |
 | `EmbedderError` / `VectorError` | Embedding API failure or vector dimension mismatch |
 | `FlowError` | Invalid flow runtime state |
+| `RouterError` | `Router` found no matching route (with no `fallback`) or matched a non-runnable target |

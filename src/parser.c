@@ -1189,6 +1189,69 @@ static Node *parse_flow_decl(Parser *p) {
     return n;
 }
 
+static Node *parse_router_decl(Parser *p) {
+    Span sp = bump(p)->span; /* router */
+    Node *n = node_new(p->arena, ND_ROUTER, sp);
+    n->u.router_nd.name = expect_name_or_sym(p, "router name");
+    eat(p, TOK_DO);
+    skip_seps(p);
+
+    RouteDecl routes[128];
+    size_t rlen = 0;
+
+    while (!at(p, TOK_END) && !at(p, TOK_EOF)) {
+        Span isp = cur(p)->span;
+        if (at_ident(p, "using")) {
+            bump(p);
+            n->u.router_nd.using_s1 = parse_expr(p);
+        } else if (at_ident(p, "semantic")) {
+            bump(p);
+            n->u.router_nd.semantic_emb = parse_expr(p);
+        } else if (at_ident(p, "confidence")) {
+            bump(p);
+            n->u.router_nd.confidence = parse_expr(p);
+        } else if (at_ident(p, "fallback")) {
+            bump(p);
+            n->u.router_nd.fallback = parse_expr(p);
+        } else if (at_ident(p, "route")) {
+            bump(p);
+            RouteDecl r = { .span = isp };
+            r.name = expect_name_or_sym(p, "route name");
+            expect(p, TOK_COMMA, "','");
+            r.target = parse_expr(p);
+            while (eat(p, TOK_COMMA)) {
+                if (at(p, TOK_LABEL)) {
+                    KvList kv = {0};
+                    parse_kv_args(p, &kv);
+                    for (size_t i = 0; i < kv.len; i++) {
+                        if (strcmp(kv.items[i].key, "when") == 0) r.when_expr = kv.items[i].val;
+                        else if (strcmp(kv.items[i].key, "doc") == 0 || strcmp(kv.items[i].key, "description") == 0)
+                            r.description = kv.items[i].val;
+                    }
+                    break;
+                } else if (!r.description) {
+                    r.description = parse_expr(p);
+                } else {
+                    diag_error(p->diags, cur(p)->span, "unexpected positional argument in route ':%s'", r.name);
+                    parse_expr(p);
+                }
+            }
+            if (rlen < 128) routes[rlen++] = r;
+        } else {
+            diag_error(p->diags, isp, "unexpected '%s' inside router %s", cur(p)->text, n->u.router_nd.name);
+            bump(p);
+        }
+        skip_seps(p);
+    }
+    expect(p, TOK_END, "'end'");
+    if (rlen > 0) {
+        n->u.router_nd.routes = (RouteDecl *)arena_alloc(p->arena, rlen * sizeof(RouteDecl));
+        memcpy(n->u.router_nd.routes, routes, rlen * sizeof(RouteDecl));
+        n->u.router_nd.route_len = rlen;
+    }
+    return n;
+}
+
 static Node *parse_mcp_server(Parser *p) {
     Span sp = bump(p)->span; /* mcp_server */
     Node *n = node_new(p->arena, ND_MCP_SERVER, sp);
@@ -1403,6 +1466,7 @@ static Node *parse_stmt(Parser *p) {
         case TOK_SKILL:      return parse_skill_decl(p);
         case TOK_AGENT:      return parse_agent_decl(p);
         case TOK_FLOW:       return parse_flow_decl(p);
+        case TOK_ROUTER:     return parse_router_decl(p);
         case TOK_MCP_SERVER: return parse_mcp_server(p);
         case TOK_A2A_AGENT:  return parse_a2a_agent(p);
         case TOK_DEF:        return parse_def(p);

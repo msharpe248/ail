@@ -9,7 +9,7 @@ comment "#"
 color brightmagenta "\<(def|end|class|module|include|expect|require|require_relative|if|elsif|else|unless|case|when|while|until|for|in|do|begin|rescue|ensure|raise|return|break|next|yield|and|or|not)\>"
 
 # First-class AI keywords
-color brightcyan "\<(schema|tool|guard|skill|decide|agent|flow|within|retry_up_to|mcp_server|a2a_agent)\>"
+color brightcyan "\<(schema|tool|guard|skill|decide|agent|flow|router|within|retry_up_to|mcp_server|a2a_agent)\>"
 
 # AI DSL directives
 color cyan "\<(config|errors|field|param|returns|capabilities|limits|model|system|tools|mcp|skills|guards|context_view|check_input|check_output|check_tool|instructions|choice|score|prob|start|node|edge|expose|resource|prompt|handle)\>"

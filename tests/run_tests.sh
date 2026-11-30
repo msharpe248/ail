@@ -71,6 +71,9 @@ pass "check examples/tui_showcase.ail"
 $AIL check examples/tui_dashboard.ail >/dev/null || fail "check tui_dashboard.ail"
 pass "check examples/tui_dashboard.ail"
 
+$AIL check examples/router_demo.ail >/dev/null || fail "check router_demo.ail"
+pass "check examples/router_demo.ail"
+
 if $AIL check tests/bad_unbounded_cycle.ail >/dev/null 2>&1; then
     fail "bad_unbounded_cycle.ail should have been rejected"
 else
@@ -81,6 +84,18 @@ if $AIL check tests/bad_cycle_a.ail >/dev/null 2>&1; then
     fail "bad_cycle_a.ail should have been rejected"
 else
     pass "reject circular require at compile time"
+fi
+
+if $AIL check tests/bad_router_dup.ail >/dev/null 2>&1; then
+    fail "bad_router_dup.ail should have been rejected"
+else
+    pass "reject duplicate router route at compile time"
+fi
+
+if $AIL check tests/bad_router_conf.ail >/dev/null 2>&1; then
+    fail "bad_router_conf.ail should have been rejected"
+else
+    pass "reject out-of-range router confidence at compile time"
 fi
 
 VER=$($AIL version)
@@ -416,6 +431,23 @@ print("PTY_OK" if ok else "PTY_FAIL")
   [ "$PTY_OUT" = "PTY_OK" ] || fail "tui_dashboard real PTY live render & quit ($PTY_OUT)"
   pass "examples/tui_dashboard.ail live PTY alt-screen, raw keystrokes & terminal restore"
 fi
+
+echo "=== 17. First-Class Intent Router & LLM Model Router (examples/router_demo.ail) ==="
+RT_OUT=$($AIL run examples/router_demo.ail --env examples/router_demo.ail.env)
+echo "$RT_OUT" | grep -q 'match1: route=vip via=rule' || fail "router lambda rule ($RT_OUT)"
+echo "$RT_OUT" | grep -q '\[VIP-ESCALATION\]' || fail "router lambda target ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'match2: route=billing via=rule' || fail "router regex rule ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'match3: route=tech via=semantic' || fail "router semantic tier ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'match4: route=partner via=s1' || fail "router s1 tier ($RT_OUT)"
+echo "$RT_OUT" | grep -q '\[A2A-Partner\] Tracked parcel' || fail "router live A2A dispatch ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'match5: route=fallback via=fallback' || fail "router fallback tier ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'top2:   billing(rule), tech(semantic)' || fail "router match_all top_k ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'pipe:   \[FAST-MODEL\] QUICK RESPONSE' || fail "router pipeline composition ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'stream: \[fast-model\] Quick response' || fail "router streaming ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'smart(simple):  routed_to=fast' || fail "LLM model router default ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'smart(complex): routed_to=reasoning' || fail "LLM model router match rule ($RT_OUT)"
+echo "$RT_OUT" | grep -q 'failover:       routed_to=backup' || fail "LLM model router failover ($RT_OUT)"
+pass "examples/router_demo.ail tiered intent router (rule/semantic/s1/fallback/A2A/stream) & LLM model router + failover"
 
 echo ""
 echo "All $PASS tests passed!"

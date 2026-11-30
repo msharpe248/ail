@@ -1353,6 +1353,7 @@ run_direct:
     bz.r fn, cv_err
     bisa fn, AilClosure, cv_clos
     bisa fn, AilTool, cv_tool
+    bisa fn, AilObj, cv_obj
     typeof I0, fn
     beq I0, 7, cv_raw
 cv_err:
@@ -1367,6 +1368,9 @@ cv_raw:
     ret R4
 cv_tool:
     call invoke_tool_with_caps (fn, args, fn->AilTool.caps) -> (R4)
+    ret R4
+cv_obj:
+    call send_msg (fn, "call", args, block) -> (R4)
     ret R4
 .endf
 

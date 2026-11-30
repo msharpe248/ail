@@ -1,0 +1,126 @@
+# examples/router_demo.ail — First-class Intent/Agent Router + LLM Model Router demo
+#
+# Demonstrates BOTH routing layers in AIL:
+#   1. `router Name do ... end` — tiered dispatch:
+#      when: rules (regex/lambda) -> semantic ($embedder) -> System 1 ($s1) -> fallback
+#      Routing to Agents, Closures, and live remote A2A agents ($a2a[:partner])
+#   2. `$llm[:auto]` (`driver: "router"`) — transparent model selection & automatic failover
+#
+# Run:
+#   ./ail run examples/router_demo.ail --env examples/router_demo.ail.env
+
+expect config do
+  $llm[:fast]
+  $llm[:reasoning]
+  $llm[:auto]
+  $llm[:resilient]
+  $s1[:router]
+  $embedder[:default]
+end
+
+# ---- Target Agents & Handlers ----
+
+agent BillingAgent do
+  model $llm[:fast]
+  system "You are a billing specialist."
+end
+
+agent TechAgent do
+  model $llm[:reasoning]
+  system "You are a technical support engineer."
+end
+
+agent GeneralAgent do
+  model $llm[:fast]
+  system "You are a general concierge."
+end
+
+vip_handler = ->(msg) { "[VIP-ESCALATION] Handled immediately: #{msg}" }
+
+# Start a live local A2A agent to prove a Router can dispatch directly to `$a2a[:partner]`
+partner_srv = A2A.start("partner-shipping", ->(m) { "[A2A-Partner] Tracked parcel for: #{m}" })
+$a2a[:partner] = { url: partner_srv.url }
+
+# ---- 1. First-Class Intent / Agent Router ----
+
+router SupportRouter do
+  semantic   $embedder[:default]
+  using      $s1[:router]
+  confidence 0.55
+
+  route :vip,     vip_handler,   "Executive urgent priority escalation", when: ->(m) { m.include?("URGENT") }
+  route :billing, BillingAgent,  "Refunds, invoices, charges, subscriptions", when: /invoice|refund/i
+  route :tech,    TechAgent,     "Application crash, stack trace, bug, API error"
+  route :partner, $a2a[:partner], "External customs clearance and warehouse courier"
+
+  fallback GeneralAgent
+end
+
+begin
+  puts "=== 1. First-Class Intent / Agent Router (#{SupportRouter.name}) ==="
+  rnames = SupportRouter.routes.map { |r| r["name"].to_s }
+  puts "Routes: #{rnames.join(", ")}"
+
+  # Tier 1a: Deterministic lambda rule (0ms)
+  m1 = SupportRouter.match("URGENT: production cluster down")
+  puts "match1: route=#{m1["route"]} via=#{m1["via"]} conf=#{m1["confidence"]}"
+  puts "run1:   #{SupportRouter.run("URGENT: production cluster down")}"
+
+  # Tier 1b: Deterministic regex rule (0ms)
+  m2 = SupportRouter.match("Please refund invoice #404")
+  puts "match2: route=#{m2["route"]} via=#{m2["via"]} conf=#{m2["confidence"]}"
+  puts "run2:   #{SupportRouter.run("Please refund invoice #404")}"
+
+  # Tier 2: Semantic embedding similarity (`semantic $embedder[:default]` + `vec.cosine`)
+  m3 = SupportRouter.match("My application crash produced a stack trace bug")
+  puts "match3: route=#{m3["route"]} via=#{m3["via"]} conf=#{m3["confidence"]}"
+  puts "run3:   #{SupportRouter.run("My application crash produced a stack trace bug")}"
+
+  # Tier 3: System 1 `decide` (`using $s1[:router]`) -> dispatches to live remote A2A server!
+  m4 = SupportRouter.match("parcel #9921 delayed at depot")
+  puts "match4: route=#{m4["route"]} via=#{m4["via"]} conf=#{m4["confidence"]}"
+  puts "run4:   #{SupportRouter.run("parcel #9921 delayed at depot")}"
+
+  # Tier 4: Confidence-gated fallback
+  m5 = SupportRouter.match("Tell me a joke about penguins")
+  puts "match5: route=#{m5["route"]} via=#{m5["via"]} conf=#{m5["confidence"]}"
+  puts "run5:   #{SupportRouter.run("Tell me a joke about penguins")}"
+
+  # Multi-route top-K match (for fan-out workflows)
+  top2 = SupportRouter.match_all("refund invoice crash stack trace", top_k: 2)
+  top2_labels = top2.map { |x| "#{x["route"]}(#{x["via"]})" }
+  puts "top2:   #{top2_labels.join(", ")}"
+
+  # Pipeline composition (`-->`) and streaming (`.stream`)
+  shout = SupportRouter --> ->(out) { out.upcase }
+  puts "pipe:   #{shout.call("Please refund invoice #77")}"
+
+  streamed = []
+  SupportRouter.stream("Please refund invoice #88") { |tok| streamed.push(tok) }
+  puts "stream: #{streamed.join("")}"
+
+  # ---- 2. LLM Model Router (`driver: "router"`) & Automatic Failover ----
+  puts ""
+  puts "=== 2. LLM Model Router (driver: \"router\") & Failover ==="
+
+  agent SmartAgent do
+    model $llm[:auto]
+    system "You are a helpful assistant."
+  end
+
+  r_fast = SmartAgent.run("Say hi")
+  puts "smart(simple):  routed_to=#{LLM.last_route} reply=#{r_fast}"
+
+  r_hard = SmartAgent.run("Please architect a distributed consensus protocol")
+  puts "smart(complex): routed_to=#{LLM.last_route} reply=#{r_hard}"
+
+  agent ResilientAgent do
+    model $llm[:resilient]
+    system "You always stay online."
+  end
+
+  r_fail = ResilientAgent.run("Check system health")
+  puts "failover:       routed_to=#{LLM.last_route} reply=#{r_fail}"
+ensure
+  partner_srv.stop
+end

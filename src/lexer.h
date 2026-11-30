@@ -66,6 +66,7 @@ typedef enum {
     TOK_DECIDE,
     TOK_AGENT,
     TOK_FLOW,
+    TOK_ROUTER,
     TOK_WITHIN,
     TOK_RETRY_UP_TO,
     TOK_MCP_SERVER,

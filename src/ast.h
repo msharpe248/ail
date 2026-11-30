@@ -197,11 +197,20 @@ typedef enum {
     ND_DECIDE,
     ND_AGENT,
     ND_FLOW,
+    ND_ROUTER,
     ND_WITHIN,
     ND_RETRY,
     ND_MCP_SERVER,
     ND_A2A_AGENT
 } NodeKind;
+
+typedef struct {
+    const char *name;
+    Node *target;
+    Node *description;
+    Node *when_expr;
+    Span span;
+} RouteDecl;
 
 struct Node {
     NodeKind kind;
@@ -402,6 +411,16 @@ struct Node {
             KvList capabilities;
             KvList limits;
         } a2a_nd;
+
+        struct {
+            const char *name;
+            Node *using_s1;
+            Node *semantic_emb;
+            Node *confidence;
+            RouteDecl *routes;
+            size_t route_len;
+            Node *fallback;
+        } router_nd;
     } u;
 };
 

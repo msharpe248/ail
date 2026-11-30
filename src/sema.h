@@ -21,6 +21,8 @@ typedef struct {
     size_t agent_len;
     Node **flows;
     size_t flow_len;
+    Node **routers;
+    size_t router_len;
     Node **mcp_servers;
     size_t mcp_len;
     Node **a2a_agents;

@@ -5,7 +5,7 @@
 From the repository root:
 
 ```sh
-# 42 deterministic end-to-end tests (no external APIs or network required)
+# 47 deterministic end-to-end tests (no external APIs or network required)
 make test
 
 # Live end-to-end tests against a local Ollama server (http://127.0.0.1:11434)
@@ -32,4 +32,5 @@ make test-ollama
 12. **Coding Agent TUI Harness ([`examples/coding_harness/`](../examples/coding_harness/README.md)):** Interactive `[y/N]` write-approval guard (both denial and approval), sandboxed `read_file`/`write_file`/`edit_file`, and live `on_tool_call`/`on_tool_result` hooks.
 13. **3-Agent A2A Poker Table ([`examples/a2a_poker/`](../examples/a2a_poker/README.md)):** 3 live A2A HTTP servers (`A2A.start` + `A2A.connect`), Agent Card discovery, and Texas Hold'em showdown.
 14. **4-Agent A2A Poker Casino ([`examples/a2a_poker_casino/`](../examples/a2a_poker_casino/README.md)):** Silent Dealer A2A agent with hidden sentiment & professionalism-gated card control, dealer shift rotation, and 3 dynamic personality players with table talk, tilt/ego, and tantrums.
-15. **TUI Standard Library ([`lib/tui.ail`](../lib/tui.ail), [`examples/tui_showcase.ail`](../examples/tui_showcase.ail), [`examples/tui_dashboard.ail`](../examples/tui_dashboard.ail)):** Bare `require "tui"` resolution, ANSI/Unicode width alignment, styles/tables/charts/Markdown, interactive `select`/`multi_select`/`confirm`, and piped keyboard navigation in `TUI.app`.
+15. **TUI Standard Library ([`lib/tui.ail`](../lib/tui.ail), [`examples/tui_showcase.ail`](../examples/tui_showcase.ail), [`examples/tui_dashboard.ail`](../examples/tui_dashboard.ail)):** Bare `require "tui"` resolution, ANSI/Unicode width alignment, styles/tables/charts/Markdown, interactive `select`/`multi_select`/`confirm`, piped keyboard navigation, and live real-PTY alt-screen/raw-mode verification.
+16. **First-Class Intent Router & LLM Model Router ([`examples/router_demo.ail`](../examples/router_demo.ail)):** Compile-time rejection of duplicate routes & invalid confidence ([`bad_router_dup.ail`](bad_router_dup.ail), [`bad_router_conf.ail`](bad_router_conf.ail)), tiered rule/semantic/System-1/fallback routing, live A2A target dispatch, `match_all`, `-->` composition, `.stream`, and `driver: "router"` model routing + automatic failover.

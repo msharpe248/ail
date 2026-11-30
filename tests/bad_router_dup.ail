@@ -1,0 +1,5 @@
+# Negative compile-time test: duplicate route name inside router
+router BadDupRouter do
+  route :billing, ->(m) { m }
+  route :billing, ->(m) { m }
+end

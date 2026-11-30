@@ -84,7 +84,7 @@ static TokKind lookup_keyword(const char *s, size_t n) {
         {"use", TOK_USE}, {"expect", TOK_EXPECT}, {"require", TOK_REQUIRE}, {"require_relative", TOK_REQUIRE},
         {"schema", TOK_SCHEMA}, {"tool", TOK_TOOL},
         {"guard", TOK_GUARD}, {"skill", TOK_SKILL}, {"decide", TOK_DECIDE},
-        {"agent", TOK_AGENT}, {"flow", TOK_FLOW}, {"within", TOK_WITHIN},
+        {"agent", TOK_AGENT}, {"flow", TOK_FLOW}, {"router", TOK_ROUTER}, {"within", TOK_WITHIN},
         {"retry_up_to", TOK_RETRY_UP_TO}, {"mcp_server", TOK_MCP_SERVER},
         {"a2a_agent", TOK_A2A_AGENT},
     };
@@ -698,6 +698,7 @@ const char *tok_kind_name(TokKind k) {
         case TOK_DECIDE: return "'decide'";
         case TOK_AGENT: return "'agent'";
         case TOK_FLOW: return "'flow'";
+        case TOK_ROUTER: return "'router'";
         case TOK_WITHIN: return "'within'";
         case TOK_RETRY_UP_TO: return "'retry_up_to'";
         case TOK_MCP_SERVER: return "'mcp_server'";

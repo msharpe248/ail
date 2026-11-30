@@ -26,7 +26,7 @@ syn keyword ailNil          nil
 syn keyword ailSelf         self
 
 " First-class AI construct keywords
-syn keyword ailAIKeyword    schema tool guard skill decide agent flow
+syn keyword ailAIKeyword    schema tool guard skill decide agent flow router
 syn keyword ailAIKeyword    within retry_up_to mcp_server a2a_agent
 
 " AI DSL directives (contextual keywords inside blocks)
@@ -52,7 +52,7 @@ syn keyword ailExceptionCls EmbedderError VectorError FlowError
 
 " Function / method / class / AI construct names after declaration keyword
 syn match   ailFunctionName "\<\(def\)\s\+\zs[a-zA-Z_][a-zA-Z0-9_]*[?!]\?"
-syn match   ailTypeName     "\<\(class\|module\|schema\|guard\|agent\|flow\)\s\+\zs[A-Z][a-zA-Z0-9_]*"
+syn match   ailTypeName     "\<\(class\|module\|schema\|guard\|agent\|flow\|router\)\s\+\zs[A-Z][a-zA-Z0-9_]*"
 
 " Instance variables & typed resource registries ($llm, $s1, $db, $mcp, ...)
 syn match   ailIvar         "@[a-zA-Z_][a-zA-Z0-9_]*"

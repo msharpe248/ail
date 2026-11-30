@@ -91,3 +91,11 @@ a2a_agent "support-router", version: "0.1.0" do
   description "Triages and resolves customer support tickets"
   handler SupportFlow
 end
+
+router DispatchRouter do
+  using      $s1[:router]
+  confidence 0.75
+  route :research, Researcher, "Deep technical questions", when: /research/i
+  route :support,  SupportFlow, "Customer support tickets"
+  fallback Researcher
+end

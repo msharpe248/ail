@@ -658,6 +658,14 @@ static void emit_expr(Codegen *cg, Node *n) {
                 }
             }
 
+            /* LLM.last_route -> ail.llm.get_last_route */
+            if (n->u.call.recv && n->u.call.recv->kind == ND_IDENT &&
+                strcmp(n->u.call.recv->u.ident.name, "LLM") == 0 &&
+                strcmp(n->u.call.name, "last_route") == 0) {
+                sb_append(cg->cur, "    call llm.get_last_route () -> (R3)\n");
+                break;
+            }
+
             /* Stdlib module calls (File.read, Files.glob, JSON.parse, Config.get) */
             char modfn[128];
             if (is_stdlib_module_call(n, modfn, sizeof(modfn))) {
@@ -1272,6 +1280,57 @@ static void emit_expr(Codegen *cg, Node *n) {
             break;
         }
 
+        case ND_ROUTER: {
+            sb_append(cg->cur, "    mnew R3\n    push R3\n");
+            sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"name\", ");
+            sb_append_escaped(cg->cur, n->u.router_nd.name, strlen(n->u.router_nd.name));
+            sb_append(cg->cur, "\n");
+            if (n->u.router_nd.using_s1) {
+                emit_expr(cg, n->u.router_nd.using_s1);
+                sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"using\", R3\n");
+            }
+            if (n->u.router_nd.semantic_emb) {
+                emit_expr(cg, n->u.router_nd.semantic_emb);
+                sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"semantic\", R3\n");
+            }
+            if (n->u.router_nd.confidence) {
+                emit_expr(cg, n->u.router_nd.confidence);
+                sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"confidence\", R3\n");
+            }
+            if (n->u.router_nd.fallback) {
+                emit_expr(cg, n->u.router_nd.fallback);
+                sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"fallback\", R3\n");
+            }
+            /* Emit route specs list */
+            sb_append(cg->cur, "    lnew R3\n    push R3\n");
+            for (size_t i = 0; i < n->u.router_nd.route_len; i++) {
+                const RouteDecl *rt = &n->u.router_nd.routes[i];
+                sb_append(cg->cur, "    mnew R3\n    push R3\n");
+                sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"name\", ");
+                sb_append_escaped(cg->cur, rt->name, strlen(rt->name));
+                sb_append(cg->cur, "\n");
+                if (rt->target) {
+                    emit_expr(cg, rt->target);
+                    sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"target\", R3\n");
+                }
+                if (rt->description) {
+                    emit_expr(cg, rt->description);
+                    sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"description\", R3\n");
+                }
+                if (rt->when_expr) {
+                    emit_expr(cg, rt->when_expr);
+                    sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"when\", R3\n");
+                }
+                sb_append(cg->cur, "    pop R3\n    mov R4, SP[0]\n    lpush R4, R3\n");
+            }
+            sb_append(cg->cur, "    pop R3\n    mov R4, SP[0]\n    mset R4, \"routes\", R3\n");
+            sb_append(cg->cur, "    pop R3\n    call routermod.mk_router (R3) -> (R3)\n");
+            sb_append(cg->cur, "    mov R4, LOC[0]\n    call core.env_def (R4, ");
+            sb_append_escaped(cg->cur, n->u.router_nd.name, strlen(n->u.router_nd.name));
+            sb_append(cg->cur, ", R3)\n");
+            break;
+        }
+
         case ND_DECIDE:
             emit_expr(cg, n->u.decide_nd.using_model);
             sb_append(cg->cur, "    push R3\n");
@@ -1370,6 +1429,7 @@ bool codegen_module(const char *source_file, Node *program, const SemaInfo *sema
     sb_append(out_masm, ".import ail.context as ctxmod\n");
     sb_append(out_masm, ".import ail.agent as agmod\n");
     sb_append(out_masm, ".import ail.flow as flowmod\n");
+    sb_append(out_masm, ".import ail.router as routermod\n");
     sb_append(out_masm, ".import ail.a2a as a2amod\n");
     sb_append(out_masm, ".import ail.stubs as stubs\n");
     sb_append(out_masm, ".debug_format core.debug_format\n");

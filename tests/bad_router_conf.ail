@@ -1,0 +1,5 @@
+# Negative compile-time test: confidence out of 0.0..1.0 range
+router BadConfRouter do
+  confidence 1.5
+  route :ok, ->(m) { m }
+end

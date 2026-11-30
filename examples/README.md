@@ -21,6 +21,7 @@ All examples are statically checked via `make check-examples`, and all determini
 | [`a2a_poker_casino/`](a2a_poker_casino/README.md) | [`a2a_poker_casino/mock.ail.env`](a2a_poker_casino/mock.ail.env) | **4-Agent A2A Poker Casino ("The Velvet Room")** — silent Dealer A2A agent with subtle card control & shift rotation + 3 dynamic personality players with table talk, tilt/ego, and tantrums |
 | [`tui_showcase.ail`](tui_showcase.ail) | *(none)* | **TUI Standard Library Showcase (`require "tui"`)** — chainable `TUI.style`, `hstack`/`vstack`, Unicode-safe boxes, tables, bar charts, sparklines, trees, Markdown, and agent UI cards |
 | [`tui_dashboard.ail`](tui_dashboard.ail) | *(none)* | **Interactive Full-Screen TUI App (`TUI.app`)** — keyboard-driven multi-pane agent monitor (`↑`/`↓`, `Tab`, `Space`, `r`, `q`) with alternate screen, raw mode, and clean terminal restore |
+| [`router_demo.ail`](router_demo.ail) | [`router_demo.ail.env`](router_demo.ail.env) | **First-Class Intent Router & LLM Model Router** — tiered `router` (rules → semantic embeddings → System 1 → fallback, live `$a2a` dispatch, `match_all`, `.stream`) + `driver: "router"` model routing & failover |
 | [`full_spec_check.ail`](full_spec_check.ail) | *(none)* | Static verification (`./ail check examples/full_spec_check.ail`) exercising every language construct |
 
 ## Live Local Ollama Examples
