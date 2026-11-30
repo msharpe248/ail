@@ -590,6 +590,9 @@ int main(int argc, char **argv) {
             vargv[k++] = (char *)env_file;
             setenv("AIL_ENV_FILE", env_file, 1);
         }
+        if (!getenv("AIL_TTY")) {
+            setenv("AIL_TTY", (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) ? "1" : "0", 1);
+        }
         vargv[k++] = tmp_path;
         for (int i = prog_args_start; i < argc && k < 126; i++) {
             vargv[k++] = argv[i];

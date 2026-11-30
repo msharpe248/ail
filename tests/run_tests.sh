@@ -380,5 +380,42 @@ rm -f /tmp/ail_tui_unit.ail
 echo "$TUI_UNIT" | grep -q 'select=Beta|multi=fast,fun' || fail "tui interactive select/multi_select ($TUI_UNIT)"
 pass "lib/tui.ail ANSI/Unicode width, Int#chr, String#bytes & interactive select/multi_select"
 
+if command -v python3 >/dev/null 2>&1; then
+  PTY_OUT=$(python3 -c '
+import os, pty, select, time, struct, fcntl, termios
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("./ail", ["./ail", "run", "examples/tui_dashboard.ail"])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 90, 0, 0))
+def read_for(secs):
+    buf = b""
+    end = time.time() + secs
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], max(0.05, end - time.time()))
+        if fd in r:
+            try:
+                chunk = os.read(fd, 4096)
+                if not chunk: break
+                buf += chunk
+            except OSError:
+                break
+    return buf
+f1 = read_for(1.0)
+os.write(fd, b"\x1b[B")
+f2 = read_for(0.4)
+os.write(fd, b"q")
+f3 = read_for(0.6)
+_, st = os.waitpid(pid, 0)
+os.close(fd)
+ok = (os.waitstatus_to_exitcode(st) == 0
+      and b"\x1b[?1049h" in f1 and b"Overview: CodingAgent" in f1
+      and b"Overview: VelvetDealer" in f2
+      and b"\x1b[?1049l" in f3 and b"Dashboard exited cleanly" in f3)
+print("PTY_OK" if ok else "PTY_FAIL")
+')
+  [ "$PTY_OUT" = "PTY_OK" ] || fail "tui_dashboard real PTY live render & quit ($PTY_OUT)"
+  pass "examples/tui_dashboard.ail live PTY alt-screen, raw keystrokes & terminal restore"
+fi
+
 echo ""
 echo "All $PASS tests passed!"

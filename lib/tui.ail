@@ -328,15 +328,23 @@ class TuiTerm
 
   def tty?
     if @tty_cached == nil
-      res = OS.run(["sh", "-c", "test -t 0 -a -t 1"])
-      @tty_cached = (res["status"] == 0)
+      hint = Env.get("AIL_TTY", "")
+      if hint == "1" || hint == "true"
+        @tty_cached = true
+      elsif hint == "0" || hint == "false"
+        @tty_cached = false
+      else
+        # Note: OS.run pipes stdout, so check inherited stdin (0) and stderr (2)
+        res = OS.run(["sh", "-c", "test -t 0 -a -t 2"])
+        @tty_cached = (res["status"] == 0)
+      end
     end
     @tty_cached
   end
 
   def size
     if tty?
-      res = OS.run(["sh", "-c", "stty size < /dev/tty 2>/dev/null"])
+      res = OS.run(["sh", "-c", "stty size 2>/dev/null"])
       if res["status"] == 0
         parts = res["output"].strip.split
         if parts.size >= 2
@@ -407,19 +415,19 @@ class TuiTerm
     is_t = tty?
     saved = nil
     if is_t
-      r = OS.run(["sh", "-c", "stty -g < /dev/tty 2>/dev/null"])
+      r = OS.run(["sh", "-c", "stty -g 2>/dev/null"])
       if r["status"] == 0
         saved = r["output"].strip
-        OS.run(["sh", "-c", "stty -echo -icanon min 1 time 0 < /dev/tty 2>/dev/null"])
+        OS.run(["sh", "-c", "stty -echo -icanon -isig min 1 time 0 2>/dev/null"])
       end
     end
     begin
       yield
     ensure
       if saved != nil && !saved.empty?
-        OS.run(["sh", "-c", "stty '#{saved}' < /dev/tty 2>/dev/null"])
+        OS.run(["sh", "-c", "stty '#{saved}' 2>/dev/null"])
       elsif is_t
-        OS.run(["sh", "-c", "stty sane < /dev/tty 2>/dev/null"])
+        OS.run(["sh", "-c", "stty sane 2>/dev/null"])
       end
     end
   end
@@ -537,6 +545,11 @@ class TuiApp
     @key_handler = nil
     @render_handler = nil
     @running = true
+  end
+
+  def quit
+    @running = false
+    :quit
   end
 
   def on_key(handler = nil)

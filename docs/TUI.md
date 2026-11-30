@@ -149,7 +149,7 @@ require "tui"
 
 final_state = TUI.app({ count: 0 }) do |app|
   app.on_key do |state, ev|
-    next :quit if ev["char"] == "q" || ev["key"] == :esc
+    return :quit if ev["char"] == "q" || ev["key"] == :esc
     state["count"] += 1 if ev["key"] == :up   || ev["char"] == "k"
     state["count"] -= 1 if ev["key"] == :down || ev["char"] == "j"
     state

@@ -66,7 +66,7 @@ final_state = TUI.app(initial_state) do |app|
     n = st["agents"].size
 
     if k == :esc || ch == "q"
-      next :quit
+      return :quit
     elsif k == :up || ch == "k"
       st["selected"] = (st["selected"] - 1 + n) % n
     elsif k == :down || ch == "j"
