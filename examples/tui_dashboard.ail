@@ -1,0 +1,173 @@
+# examples/tui_dashboard.ail — Interactive full-screen keyboard-driven TUI app (`TUI.app`)
+#
+# Run interactively in any terminal:
+#   ./ail run examples/tui_dashboard.ail
+#
+# Controls:
+#   ↑/↓ or j/k   Select agent
+#   Tab / 1-3    Switch tab (Overview / Logs / Metrics)
+#   Space        Toggle Selected Agent Running/Paused
+#   r            Simulate a new task tick
+#   q / Esc      Quit cleanly (restores terminal automatically)
+
+require "tui"
+
+initial_state = {
+  selected: 0,
+  tab: 0,
+  ticks: 1,
+  agents: [
+    {
+      name: "CodingAgent",
+      role: "Sandboxed Workspace Engineer",
+      status: "running",
+      turns: 4,
+      tokens: 2890,
+      latency: [18, 22, 16, 25, 19, 21, 17],
+      logs: [
+        "10:01:02  ⚡ read_file(src/main.c)",
+        "10:01:03  ✓ Added stdlib search path for require",
+        "10:01:05  ✓ make test: 36/36 passed"
+      ]
+    },
+    {
+      name: "VelvetDealer",
+      role: "Silent A2A Casino Dealer",
+      status: "running",
+      turns: 20,
+      tokens: 4820,
+      latency: [32, 28, 35, 29, 41, 30, 27],
+      logs: [
+        "10:02:10  ♠ Hand #19 dealt cleanly (prof=0.58)",
+        "10:02:18  🔔 Shift change: Evelyn takes the box",
+        "10:02:24  ✓ Secret ledger archived"
+      ]
+    },
+    {
+      name: "TriageFlow",
+      role: "System 1 Support Router",
+      status: "paused",
+      turns: 12,
+      tokens: 1360,
+      latency: [9, 11, 8, 10, 12, 9, 8],
+      logs: [
+        "09:58:41  ⚡ decide(:billing, conf=0.94)",
+        "09:59:02  ✓ Escalated 1 complex refund to BillingAgent",
+        "09:59:30  ⏸ Paused by operator"
+      ]
+    }
+  ]
+}
+
+final_state = TUI.app(initial_state) do |app|
+  app.on_key do |st, ev|
+    k = ev["key"]
+    ch = ev["char"]
+    n = st["agents"].size
+
+    if k == :esc || ch == "q"
+      next :quit
+    elsif k == :up || ch == "k"
+      st["selected"] = (st["selected"] - 1 + n) % n
+    elsif k == :down || ch == "j"
+      st["selected"] = (st["selected"] + 1) % n
+    elsif k == :tab
+      st["tab"] = (st["tab"] + 1) % 3
+    elsif k == :shift_tab
+      st["tab"] = (st["tab"] + 2) % 3
+    elsif ch == "1"
+      st["tab"] = 0
+    elsif ch == "2"
+      st["tab"] = 1
+    elsif ch == "3"
+      st["tab"] = 2
+    elsif k == :space
+      ag = st["agents"][st["selected"]]
+      ag["status"] = ag["status"] == "running" ? "paused" : "running"
+      ag["logs"].push("tick ##{st["ticks"]}  status -> #{ag["status"]}")
+    elsif ch == "r"
+      st["ticks"] = st["ticks"] + 1
+      st["agents"].each do |ag|
+        if ag["status"] == "running"
+          ag["turns"] = ag["turns"] + 1
+          ag["tokens"] = ag["tokens"] + 120
+          ag["logs"].push("tick ##{st["ticks"]}  ✓ completed turn ##{ag["turns"]} (+120 tok)")
+        end
+      end
+    end
+    st
+  end
+
+  app.render do |st, sz|
+    w = sz["cols"]
+    w = 78 if w < 60
+    w = 96 if w > 96
+
+    # Top header & tab strip
+    tab_names = ["1:Overview", "2:Logs", "3:Metrics"]
+    tab_bar = []
+    ti = 0
+    while ti < tab_names.size
+      if ti == st["tab"]
+        tab_bar.push(TUI.badge(tab_names[ti], :cyan))
+      else
+        tab_bar.push(TUI.dim(" #{tab_names[ti]} "))
+      end
+      ti += 1
+    end
+
+    header = TUI.status_bar(
+      " ⚡ AIL AGENT MISSION CONTROL ",
+      " Tick ##{st["ticks"]}  ·  #{st["agents"].size} Agents ",
+      bg: :blue, fg: :bright_white, width: w
+    )
+    tabs_line = "  #{tab_bar.join("  ")}"
+
+    # Left sidebar: Agent list
+    left_w = 28
+    right_w = w - left_w - 2
+    list_lines = []
+    i = 0
+    while i < st["agents"].size
+      ag = st["agents"][i]
+      dot = ag["status"] == "running" ? TUI.green("●") : TUI.yellow("⏸")
+      if i == st["selected"]
+        list_lines.push("#{TUI.cyan("❯")} #{dot} #{TUI.bold(TUI.cyan(ag["name"]))}")
+      else
+        list_lines.push("  #{dot} #{ag["name"]}")
+      end
+      i += 1
+    end
+    sidebar = TUI.panel("Agents", list_lines.join("\n"), border: :rounded, border_fg: :cyan, width: left_w, pad_y: 1)
+
+    # Right detail pane based on active tab
+    sel = st["agents"][st["selected"]]
+    if st["tab"] == 0
+      st_badge = sel["status"] == "running" ? TUI.badge("RUNNING", :green) : TUI.badge("PAUSED", :yellow)
+      detail_body = TUI.vstack([
+        TUI.kv([
+          ["Agent",   TUI.bold(sel["name"])],
+          ["Role",    sel["role"]],
+          ["State",   st_badge],
+          ["Turns",   sel["turns"].to_s],
+          ["Tokens",  "#{sel["tokens"]} / 8000"],
+          ["Latency", TUI.sparkline(sel["latency"], fg: :green)]
+        ]),
+        "",
+        TUI.progress(sel["tokens"], 8000, width: right_w - 16, fg: :cyan, label: "Budget")
+      ])
+      detail = TUI.panel("Overview: #{sel["name"]}", detail_body, border: :rounded, border_fg: :magenta, width: right_w, pad_y: 1)
+    elsif st["tab"] == 1
+      tail = sel["logs"].size > 6 ? sel["logs"].drop(sel["logs"].size - 6) : sel["logs"]
+      detail = TUI.panel("Event Log: #{sel["name"]}", tail.join("\n"), border: :rounded, border_fg: :yellow, width: right_w, pad_y: 1)
+    else
+      chart_items = st["agents"].map { |a| [a["name"], a["tokens"]] }
+      detail = TUI.panel("Token Usage Across Fleet", TUI.bar_chart(chart_items, width: right_w - 26, fg: :cyan), border: :rounded, border_fg: :green, width: right_w, pad_y: 1)
+    end
+
+    footer = TUI.rule("↑/↓ select · Tab switch · Space pause · r tick · q quit", width: w, fg: :gray, title_fg: :dim, align: :center)
+    TUI.vstack([header, "", tabs_line, "", TUI.hstack([sidebar, detail], gap: 2), "", footer])
+  end
+end
+
+puts TUI.dim("Dashboard exited cleanly (ticks=#{final_state["ticks"]}, selected=#{final_state["agents"][final_state["selected"]]["name"]}).")

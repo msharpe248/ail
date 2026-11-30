@@ -1,0 +1,1543 @@
+# lib/tui.ail — Modern Terminal UI (TUI) Standard Library for AIL
+#
+# Usage:
+#   require "tui"
+#
+# Provides:
+#   - ANSI- & Unicode/emoji-aware width, padding, truncation, and word wrapping
+#   - Composable Lip-Gloss-style `TUI.style` builder (16-color, 256-color, 24-bit RGB)
+#   - Layout combinators: `TUI.box`, `TUI.panel`, `TUI.hstack`, `TUI.vstack`, `TUI.rule`, `TUI.columns`, `TUI.status_bar`
+#   - Rich widgets: `TUI.table`, `TUI.kv`, `TUI.progress`, `TUI.bar_chart`, `TUI.sparkline`, `TUI.tree`, `TUI.markdown`, `TUI.spinner`
+#   - AI / Agent UI helpers: `TUI.chat_msg`, `TUI.tool_call`, `TUI.tool_result`
+#   - Terminal control (`TUI.term`, `TUI.size`, `TUI.alt_screen`, `TUI.raw_mode`, `TUI.read_key`)
+#   - Interactive prompts (`TUI.prompt`, `TUI.confirm`, `TUI.select`, `TUI.multi_select`)
+#   - Declarative full-screen app loop (`TUI.app`)
+
+# ---- Internal ANSI & Border Helpers ----
+
+def _tui_fg_code(color)
+  return "" if color == nil || color == :none || color == :default
+  if color == :black          then return "30" end
+  if color == :red            then return "31" end
+  if color == :green          then return "32" end
+  if color == :yellow         then return "33" end
+  if color == :blue           then return "34" end
+  if color == :magenta        then return "35" end
+  if color == :cyan           then return "36" end
+  if color == :white          then return "37" end
+  if color == :gray || color == :grey || color == :bright_black then return "90" end
+  if color == :bright_red     then return "91" end
+  if color == :bright_green   then return "92" end
+  if color == :bright_yellow  then return "93" end
+  if color == :bright_blue    then return "94" end
+  if color == :bright_magenta then return "95" end
+  if color == :bright_cyan    then return "96" end
+  if color == :bright_white   then return "97" end
+  if color == :dim            then return "2"  end
+  if color == :bold           then return "1"  end
+  # String name fallback
+  s = color.to_s
+  if s == "black"          then return "30" end
+  if s == "red"            then return "31" end
+  if s == "green"          then return "32" end
+  if s == "yellow"         then return "33" end
+  if s == "blue"           then return "34" end
+  if s == "magenta"        then return "35" end
+  if s == "cyan"           then return "36" end
+  if s == "white"          then return "37" end
+  if s == "gray" || s == "grey" then return "90" end
+  if s == "dim"            then return "2"  end
+  if s == "bold"           then return "1"  end
+  # 256-color integer or [r, g, b] array
+  if color.inspect.start_with?("[") && color.size >= 3
+    return "38;2;#{color[0]};#{color[1]};#{color[2]}"
+  end
+  # Check if integer 0..255
+  if s.match?(/^[0-9]+$/)
+    return "38;5;#{s}"
+  end
+  ""
+end
+
+def _tui_bg_code(color)
+  return "" if color == nil || color == :none || color == :default
+  if color == :black          then return "40"  end
+  if color == :red            then return "41"  end
+  if color == :green          then return "42"  end
+  if color == :yellow         then return "43"  end
+  if color == :blue           then return "44"  end
+  if color == :magenta        then return "45"  end
+  if color == :cyan           then return "46"  end
+  if color == :white          then return "47"  end
+  if color == :gray || color == :grey || color == :bright_black then return "100" end
+  if color == :bright_red     then return "101" end
+  if color == :bright_green   then return "102" end
+  if color == :bright_yellow  then return "103" end
+  if color == :bright_blue    then return "104" end
+  if color == :bright_magenta then return "105" end
+  if color == :bright_cyan    then return "106" end
+  if color == :bright_white   then return "107" end
+  s = color.to_s
+  if s == "black"   then return "40" end
+  if s == "red"     then return "41" end
+  if s == "green"   then return "42" end
+  if s == "yellow"  then return "43" end
+  if s == "blue"    then return "44" end
+  if s == "magenta" then return "45" end
+  if s == "cyan"    then return "46" end
+  if s == "white"   then return "47" end
+  if s == "gray" || s == "grey" then return "100" end
+  if color.inspect.start_with?("[") && color.size >= 3
+    return "48;2;#{color[0]};#{color[1]};#{color[2]}"
+  end
+  if s.match?(/^[0-9]+$/)
+    return "48;5;#{s}"
+  end
+  ""
+end
+
+def _tui_border_chars(kind)
+  if kind == :single
+    return { tl: "┌", tr: "┐", bl: "└", br: "┘", h: "─", v: "│", lt: "├", rt: "┤", tt: "┬", bt: "┴", x: "┼" }
+  elsif kind == :double
+    return { tl: "╔", tr: "╗", bl: "╚", br: "╝", h: "═", v: "║", lt: "╠", rt: "╣", tt: "╦", bt: "╩", x: "╬" }
+  elsif kind == :heavy
+    return { tl: "┏", tr: "┓", bl: "┗", br: "┛", h: "━", v: "┃", lt: "┣", rt: "┫", tt: "┳", bt: "┻", x: "╋" }
+  elsif kind == :ascii
+    return { tl: "+", tr: "+", bl: "+", br: "+", h: "-", v: "|", lt: "+", rt: "+", tt: "+", bt: "+", x: "+" }
+  elsif kind == :none
+    return { tl: " ", tr: " ", bl: " ", br: " ", h: " ", v: " ", lt: " ", rt: " ", tt: " ", bt: " ", x: " " }
+  else
+    # :rounded (default)
+    return { tl: "╭", tr: "╮", bl: "╰", br: "╯", h: "─", v: "│", lt: "├", rt: "┤", tt: "┬", bt: "┴", x: "┼" }
+  end
+end
+
+def _tui_split_lines(text)
+  s = text.to_s
+  return [""] if s.empty?
+  arr = s.lines
+  # Preserve trailing empty line if text ended with newline only when explicit
+  arr.empty? ? [""] : arr
+end
+
+def _tui_paint(code, text)
+  return text.to_s if code == nil || code.empty?
+  "\e[#{code}m#{text}\e[0m"
+end
+
+# ---- Chainable Style Builder (Lip Gloss style) ----
+
+class TuiStyle
+  def initialize(cfg = nil)
+    if cfg != nil
+      @cfg = cfg
+    else
+      @cfg = {
+        fg: nil,
+        bg: nil,
+        fg_rgb: nil,
+        bg_rgb: nil,
+        bold: false,
+        dim: false,
+        italic: false,
+        underline: false,
+        blink: false,
+        reverse: false,
+        strike: false,
+        pad_x: 0,
+        pad_y: 0,
+        width: nil,
+        align: :left,
+        border: nil,
+        border_fg: :gray,
+        title: "",
+        title_fg: :bold,
+        footer: "",
+        wrap: false
+      }
+    end
+  end
+
+  def _copy_with(key, val)
+    next_cfg = @cfg.merge({})
+    next_cfg[key] = val
+    TuiStyle.new(next_cfg)
+  end
+
+  def fg(color)         _copy_with("fg", color) end
+  def bg(color)         _copy_with("bg", color) end
+  def rgb(r, g, b)      _copy_with("fg_rgb", [r, g, b]) end
+  def bg_rgb(r, g, b)   _copy_with("bg_rgb", [r, g, b]) end
+  def bold              _copy_with("bold", true) end
+  def dim               _copy_with("dim", true) end
+  def italic            _copy_with("italic", true) end
+  def underline         _copy_with("underline", true) end
+  def blink             _copy_with("blink", true) end
+  def reverse           _copy_with("reverse", true) end
+  def strike            _copy_with("strike", true) end
+  def pad_x(n)          _copy_with("pad_x", n) end
+  def pad_y(n)          _copy_with("pad_y", n) end
+  def width(w)          _copy_with("width", w) end
+  def align(a)          _copy_with("align", a) end
+  def border(k = :rounded) _copy_with("border", k) end
+  def border_fg(c)      _copy_with("border_fg", c) end
+  def title(t)          _copy_with("title", t) end
+  def title_fg(c)       _copy_with("title_fg", c) end
+  def footer(f)         _copy_with("footer", f) end
+  def wrap(flag = true) _copy_with("wrap", flag) end
+
+  def pad(y, x = nil)
+    px = x == nil ? y : x
+    next_cfg = @cfg.merge({})
+    next_cfg["pad_y"] = y
+    next_cfg["pad_x"] = px
+    TuiStyle.new(next_cfg)
+  end
+
+  def sgr_prefix
+    codes = []
+    codes.push("1") if @cfg["bold"]
+    codes.push("2") if @cfg["dim"]
+    codes.push("3") if @cfg["italic"]
+    codes.push("4") if @cfg["underline"]
+    codes.push("5") if @cfg["blink"]
+    codes.push("7") if @cfg["reverse"]
+    codes.push("9") if @cfg["strike"]
+    if @cfg["fg_rgb"] != nil
+      rgb_v = @cfg["fg_rgb"]
+      codes.push("38;2;#{rgb_v[0]};#{rgb_v[1]};#{rgb_v[2]}")
+    elsif @cfg["fg"] != nil
+      fc = _tui_fg_code(@cfg["fg"])
+      codes.push(fc) unless fc.empty?
+    end
+    if @cfg["bg_rgb"] != nil
+      brgb = @cfg["bg_rgb"]
+      codes.push("48;2;#{brgb[0]};#{brgb[1]};#{brgb[2]}")
+    elsif @cfg["bg"] != nil
+      bc = _tui_bg_code(@cfg["bg"])
+      codes.push(bc) unless bc.empty?
+    end
+    return "" if codes.empty?
+    "\e[#{codes.join(";")}m"
+  end
+
+  def render(text)
+    prefix = sgr_prefix()
+    suffix = prefix.empty? ? "" : "\e[0m"
+    has_border = @cfg["border"] != nil
+    px = @cfg["pad_x"]
+    py = @cfg["pad_y"]
+    w = @cfg["width"]
+    al = @cfg["align"]
+
+    if has_border
+      raw_lines = _tui_split_lines(text)
+      styled_lines = raw_lines.map { |l| prefix.empty? ? l : "#{prefix}#{l}#{suffix}" }
+      return TUI.box(styled_lines.join("\n"), {
+        title: @cfg["title"],
+        title_fg: @cfg["title_fg"],
+        footer: @cfg["footer"],
+        border: @cfg["border"],
+        border_fg: @cfg["border_fg"],
+        width: w,
+        pad_x: px,
+        pad_y: py,
+        align: al,
+        wrap: @cfg["wrap"]
+      })
+    end
+
+    # Non-bordered block / inline rendering
+    s = text.to_s
+    if !s.include?("\n") && py == 0 && w == nil
+      pad_str = px > 0 ? (" " * px) : ""
+      return "#{prefix}#{pad_str}#{s}#{pad_str}#{suffix}"
+    end
+
+    lines = _tui_split_lines(s)
+    if @cfg["wrap"] && w != nil && w > (px * 2)
+      lines = TUI.wrap(s, w - (px * 2))
+    end
+    content_w = w != nil ? (w - (px * 2)) : TUI.lines_width(lines)
+    content_w = 0 if content_w < 0
+    pad_str = px > 0 ? (" " * px) : ""
+
+    out = []
+    py.times { out.push("#{prefix}#{" " * (content_w + px * 2)}#{suffix}") }
+    lines.each do |l|
+      aligned = TUI.align_line(l, content_w, al)
+      out.push("#{prefix}#{pad_str}#{aligned}#{pad_str}#{suffix}")
+    end
+    py.times { out.push("#{prefix}#{" " * (content_w + px * 2)}#{suffix}") }
+    out.join("\n")
+  end
+end
+
+# ---- Animated Spinner ----
+
+class TuiSpinner
+  def initialize(label = "", opts = {})
+    @label = label.to_s
+    @frames = opts.fetch("frames", ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"])
+    @fg = opts.fetch("fg", :cyan)
+    @idx = 0
+    @tty = TUI.tty?
+  end
+
+  def frame
+    f = @frames[@idx % @frames.size]
+    @idx += 1
+    _tui_paint(_tui_fg_code(@fg), f)
+  end
+
+  def tick(new_label = nil)
+    @label = new_label.to_s if new_label != nil
+    if @tty
+      print "\r\e[2K#{frame()} #{@label}"
+    end
+    self
+  end
+
+  def succeed(msg = nil)
+    text = msg == nil ? @label : msg.to_s
+    prefix = @tty ? "\r\e[2K" : ""
+    puts "#{prefix}#{TUI.green("✓")} #{text}"
+  end
+
+  def fail(msg = nil)
+    text = msg == nil ? @label : msg.to_s
+    prefix = @tty ? "\r\e[2K" : ""
+    puts "#{prefix}#{TUI.red("✗")} #{text}"
+  end
+
+  def warn(msg = nil)
+    text = msg == nil ? @label : msg.to_s
+    prefix = @tty ? "\r\e[2K" : ""
+    puts "#{prefix}#{TUI.yellow("⚠")} #{text}"
+  end
+end
+
+# ---- Terminal Control, Raw Mode & Key Event Parser ----
+
+class TuiTerm
+  def initialize
+    @key_buf = []
+    @tty_cached = nil
+  end
+
+  def tty?
+    if @tty_cached == nil
+      res = OS.run(["sh", "-c", "test -t 0 -a -t 1"])
+      @tty_cached = (res["status"] == 0)
+    end
+    @tty_cached
+  end
+
+  def size
+    if tty?
+      res = OS.run(["sh", "-c", "stty size < /dev/tty 2>/dev/null"])
+      if res["status"] == 0
+        parts = res["output"].strip.split
+        if parts.size >= 2
+          r = parts[0].to_i
+          c = parts[1].to_i
+          return { cols: c, rows: r } if c > 0 && r > 0
+        end
+      end
+    end
+    cols_env = Env.get("COLUMNS", "")
+    rows_env = Env.get("LINES", "")
+    c = (!cols_env.nil? && !cols_env.empty? && cols_env.to_i > 0) ? cols_env.to_i : 80
+    r = (!rows_env.nil? && !rows_env.empty? && rows_env.to_i > 0) ? rows_env.to_i : 24
+    { cols: c, rows: r }
+  end
+
+  def clear
+    print "\e[2J\e[H"
+  end
+
+  def home
+    print "\e[H"
+  end
+
+  def move(row, col)
+    print "\e[#{row};#{col}H"
+  end
+
+  def up(n = 1)
+    print "\e[#{n}A" if n > 0
+  end
+
+  def down(n = 1)
+    print "\e[#{n}B" if n > 0
+  end
+
+  def clear_line
+    print "\e[2K"
+  end
+
+  def clear_below
+    print "\e[J"
+  end
+
+  def hide_cursor
+    print "\e[?25l"
+  end
+
+  def show_cursor
+    print "\e[?25h"
+  end
+
+  def alt_screen
+    is_t = tty?
+    if is_t
+      print "\e[?1049h\e[?25l\e[2J\e[H"
+    end
+    begin
+      yield
+    ensure
+      if is_t
+        print "\e[?25h\e[?1049l"
+      end
+    end
+  end
+
+  def raw_mode
+    is_t = tty?
+    saved = nil
+    if is_t
+      r = OS.run(["sh", "-c", "stty -g < /dev/tty 2>/dev/null"])
+      if r["status"] == 0
+        saved = r["output"].strip
+        OS.run(["sh", "-c", "stty -echo -icanon min 1 time 0 < /dev/tty 2>/dev/null"])
+      end
+    end
+    begin
+      yield
+    ensure
+      if saved != nil && !saved.empty?
+        OS.run(["sh", "-c", "stty '#{saved}' < /dev/tty 2>/dev/null"])
+      elsif is_t
+        OS.run(["sh", "-c", "stty sane < /dev/tty 2>/dev/null"])
+      end
+    end
+  end
+
+  # Parse a chunk of raw input bytes into discrete key event hashes
+  def _enqueue_chunk(chunk)
+    bytes = chunk.bytes
+    n = bytes.size
+    i = 0
+    while i < n
+      b = bytes[i]
+      if b == 27 # ESC
+        if i + 2 < n && (bytes[i + 1] == 91 || bytes[i + 1] == 79) # '[' or 'O'
+          b2 = bytes[i + 2]
+          if b2 == 65 # A
+            @key_buf.push({ key: :up, char: "" })
+            i += 3
+          elsif b2 == 66 # B
+            @key_buf.push({ key: :down, char: "" })
+            i += 3
+          elsif b2 == 67 # C
+            @key_buf.push({ key: :right, char: "" })
+            i += 3
+          elsif b2 == 68 # D
+            @key_buf.push({ key: :left, char: "" })
+            i += 3
+          elsif b2 == 72 # H
+            @key_buf.push({ key: :home, char: "" })
+            i += 3
+          elsif b2 == 70 # F
+            @key_buf.push({ key: :end, char: "" })
+            i += 3
+          elsif b2 == 90 # Z (Shift-Tab)
+            @key_buf.push({ key: :shift_tab, char: "" })
+            i += 3
+          elsif i + 3 < n && bytes[i + 3] == 126 # '~'
+            if b2 == 51 # 3~
+              @key_buf.push({ key: :delete, char: "" })
+            elsif b2 == 53 # 5~
+              @key_buf.push({ key: :page_up, char: "" })
+            elsif b2 == 54 # 6~
+              @key_buf.push({ key: :page_down, char: "" })
+            else
+              @key_buf.push({ key: :esc, char: "" })
+            end
+            i += 4
+          else
+            @key_buf.push({ key: :esc, char: "" })
+            i += 3
+          end
+        else
+          @key_buf.push({ key: :esc, char: "" })
+          i += 1
+        end
+      elsif b == 13 || b == 10
+        # Collapse \r\n into a single :enter
+        if b == 13 && i + 1 < n && bytes[i + 1] == 10
+          i += 1
+        end
+        @key_buf.push({ key: :enter, char: "\n" })
+        i += 1
+      elsif b == 9
+        @key_buf.push({ key: :tab, char: "\t" })
+        i += 1
+      elsif b == 127 || b == 8
+        @key_buf.push({ key: :backspace, char: "" })
+        i += 1
+      elsif b == 3
+        @key_buf.push({ key: :ctrl_c, char: "" })
+        i += 1
+      elsif b == 4
+        @key_buf.push({ key: :ctrl_d, char: "" })
+        i += 1
+      elsif b == 12
+        @key_buf.push({ key: :ctrl_l, char: "" })
+        i += 1
+      elsif b == 32
+        @key_buf.push({ key: :space, char: " " })
+        i += 1
+      elsif b >= 32 && b < 127
+        @key_buf.push({ key: :char, char: b.chr })
+        i += 1
+      elsif b >= 192
+        # UTF-8 multi-byte sequence
+        seq_len = b >= 240 ? 4 : (b >= 224 ? 3 : 2)
+        seq_len = n - i if i + seq_len > n
+        ch = chunk.slice(i, seq_len)
+        @key_buf.push({ key: :char, char: ch })
+        i += seq_len
+      else
+        @key_buf.push({ key: :ctrl, char: "", code: b })
+        i += 1
+      end
+    end
+  end
+
+  def read_key
+    while @key_buf.empty?
+      chunk = read_bytes(32)
+      return { key: :eof, char: "" } if chunk == nil || chunk.empty?
+      _enqueue_chunk(chunk)
+    end
+    ev = @key_buf[0]
+    @key_buf = @key_buf.drop(1)
+    ev
+  end
+end
+
+# ---- Declarative Full-Screen TUI App Loop (Bubbletea / Elm style) ----
+
+class TuiApp
+  def initialize(initial_state, opts = {})
+    @state = initial_state
+    @opts = opts
+    @key_handler = nil
+    @render_handler = nil
+    @running = true
+  end
+
+  def on_key(handler = nil)
+    if handler != nil
+      @key_handler = handler
+    else
+      @key_handler = ->(st, ev) { yield(st, ev) }
+    end
+    self
+  end
+
+  def render(handler = nil)
+    if handler != nil
+      @render_handler = handler
+    else
+      @render_handler = ->(st, sz) { yield(st, sz) }
+    end
+    self
+  end
+
+  def _draw_frame(is_tty, sz)
+    return "" if @render_handler == nil
+    frame = @render_handler.call(@state, sz).to_s
+    if is_tty
+      lines = _tui_split_lines(frame)
+      # Home cursor, clear each line cleanly, then clear below to prevent flicker
+      buf = ["\e[H"]
+      lines.each do |l|
+        buf.push("#{l}\e[K\r\n")
+      end
+      buf.push("\e[J")
+      print buf.join("")
+    end
+    frame
+  end
+
+  def run
+    is_tty = @opts.fetch("headless", false) ? false : TUI.tty?
+    sz = @opts.fetch("size", nil)
+    sz = TUI.size if sz == nil
+    last_frame = ""
+
+    TUI.term.alt_screen do
+      TUI.term.raw_mode do
+        while @running
+          last_frame = _draw_frame(is_tty, sz)
+          ev = TUI.read_key
+          k = ev["key"]
+          if k == :eof || k == :ctrl_c
+            @running = false
+            break
+          end
+          if @key_handler != nil
+            res = @key_handler.call(@state, ev)
+            if res == :quit || res == false
+              @running = false
+            elsif res != nil && res != true
+              @state = res
+            end
+          else
+            @running = false if k == :esc || ev["char"] == "q"
+          end
+        end
+        # Render final frame in headless mode so piped runs see final state
+        if !is_tty && @opts.fetch("print_final", true)
+          final_frame = @render_handler != nil ? @render_handler.call(@state, sz).to_s : last_frame
+          puts final_frame unless final_frame.empty?
+        end
+      end
+    end
+    @state
+  end
+end
+
+# ---- Main TUI Facade Class (Singleton `TUI`) ----
+
+class TuiNamespace
+  def initialize
+    @term = TuiTerm.new
+  end
+
+  def term
+    @term
+  end
+
+  # -- Terminal helpers --
+  def tty?        @term.tty? end
+  def size        @term.size end
+  def clear       @term.clear end
+  def home        @term.home end
+  def move(r, c)  @term.move(r, c) end
+  def hide_cursor @term.hide_cursor end
+  def show_cursor @term.show_cursor end
+  def read_key    @term.read_key end
+
+  def alt_screen
+    @term.alt_screen { yield }
+  end
+
+  def raw_mode
+    @term.raw_mode { yield }
+  end
+
+  # -- ANSI & Unicode Measurement --
+
+  def strip_ansi(str)
+    str.to_s.gsub(/\e\[[0-9;?]*[a-zA-Z]/, "")
+  end
+
+  def width(str)
+    strip_ansi(str).display_width
+  end
+
+  def lines_width(lines)
+    mx = 0
+    lines.each do |l|
+      w = width(l)
+      mx = w if w > mx
+    end
+    mx
+  end
+
+  def pad_right(str, target_w, fill = " ")
+    s = str.to_s
+    w = width(s)
+    return s if w >= target_w
+    s + (fill * (target_w - w))
+  end
+
+  def pad_left(str, target_w, fill = " ")
+    s = str.to_s
+    w = width(s)
+    return s if w >= target_w
+    (fill * (target_w - w)) + s
+  end
+
+  def center(str, target_w, fill = " ")
+    s = str.to_s
+    w = width(s)
+    return s if w >= target_w
+    total = target_w - w
+    left_p = total / 2
+    right_p = total - left_p
+    (fill * left_p) + s + (fill * right_p)
+  end
+
+  def align_line(str, target_w, align_mode = :left)
+    if align_mode == :right
+      pad_left(str, target_w)
+    elsif align_mode == :center
+      center(str, target_w)
+    else
+      pad_right(str, target_w)
+    end
+  end
+
+  # ANSI-preserving, grapheme-safe truncation to exact visible terminal columns
+  def truncate(str, max_w, ellipsis = "…")
+    s = str.to_s
+    return s if max_w <= 0
+    return s if width(s) <= max_w
+    ew = width(ellipsis)
+    limit = max_w - ew
+    limit = 0 if limit < 0
+
+    chars = s.chars
+    out = []
+    vis = 0
+    in_esc = false
+    saw_ansi = false
+    i = 0
+    while i < chars.size
+      ch = chars[i]
+      if in_esc
+        out.push(ch)
+        if ch.match?(/[a-zA-Z]/)
+          in_esc = false
+        end
+      elsif ch == "\e"
+        in_esc = true
+        saw_ansi = true
+        out.push(ch)
+      else
+        cw = ch.display_width
+        break if vis + cw > limit
+        out.push(ch)
+        vis += cw
+      end
+      i += 1
+    end
+    out.push("\e[0m") if saw_ansi
+    out.push(ellipsis) if ew > 0 && max_w >= ew
+    out.join("")
+  end
+
+  # Word wrap respecting explicit newlines and visible terminal column width
+  def wrap(str, max_w)
+    return _tui_split_lines(str) if max_w <= 0
+    out = []
+    _tui_split_lines(str).each do |para|
+      if width(para) <= max_w
+        out.push(para)
+        next
+      end
+      words = para.split(" ")
+      cur = ""
+      words.each do |word|
+        if cur.empty?
+          cur = width(word) > max_w ? truncate(word, max_w) : word
+        elsif width(cur) + 1 + width(word) <= max_w
+          cur = "#{cur} #{word}"
+        else
+          out.push(cur)
+          cur = width(word) > max_w ? truncate(word, max_w) : word
+        end
+      end
+      out.push(cur) unless cur.empty?
+    end
+    out.empty? ? [""] : out
+  end
+
+  # -- Styling & Shorthands --
+
+  def style
+    TuiStyle.new
+  end
+
+  def bold(s)      "\e[1m#{s}\e[0m" end
+  def dim(s)       "\e[2m#{s}\e[0m" end
+  def italic(s)    "\e[3m#{s}\e[0m" end
+  def underline(s) "\e[4m#{s}\e[0m" end
+  def invert(s)    "\e[7m#{s}\e[0m" end
+  def strike(s)    "\e[9m#{s}\e[0m" end
+
+  def red(s)       "\e[31m#{s}\e[0m" end
+  def green(s)     "\e[32m#{s}\e[0m" end
+  def yellow(s)    "\e[33m#{s}\e[0m" end
+  def blue(s)      "\e[34m#{s}\e[0m" end
+  def magenta(s)   "\e[35m#{s}\e[0m" end
+  def cyan(s)      "\e[36m#{s}\e[0m" end
+  def white(s)     "\e[37m#{s}\e[0m" end
+  def gray(s)      "\e[90m#{s}\e[0m" end
+
+  def fg(color, s)
+    _tui_paint(_tui_fg_code(color), s)
+  end
+
+  def bg(color, s)
+    _tui_paint(_tui_bg_code(color), s)
+  end
+
+  def rgb(r, g, b, s)
+    "\e[38;2;#{r};#{g};#{b}m#{s}\e[0m"
+  end
+
+  def badge(label, color = :cyan)
+    bc = _tui_bg_code(color)
+    text_c = (color == :yellow || color == :white || color == :cyan || color == :green) ? "30" : "97"
+    "\e[1;#{text_c};#{bc}m #{label} \e[0m"
+  end
+
+  # -- Layout Combinators --
+
+  def box(content, opts = {})
+    bkind     = opts.fetch("border", :rounded)
+    bfg       = _tui_fg_code(opts.fetch("border_fg", :cyan))
+    title     = opts.fetch("title", "").to_s
+    title_fg  = _tui_fg_code(opts.fetch("title_fg", :bold))
+    footer    = opts.fetch("footer", "").to_s
+    pad_x     = opts.fetch("pad_x", 1)
+    pad_y     = opts.fetch("pad_y", 0)
+    align_m   = opts.fetch("align", :left)
+    fixed_w   = opts.fetch("width", nil)
+    do_wrap   = opts.fetch("wrap", false)
+
+    bc = _tui_border_chars(bkind)
+    raw_lines = _tui_split_lines(content)
+
+    # Determine inner content width (excluding left/right border & pad_x)
+    if fixed_w != nil
+      inner_w = fixed_w - 2 - (pad_x * 2)
+      inner_w = 1 if inner_w < 1
+      raw_lines = wrap(content, inner_w) if do_wrap
+    else
+      inner_w = lines_width(raw_lines)
+      min_title = title.empty? ? 0 : (width(title) + 2)
+      min_foot  = footer.empty? ? 0 : (width(footer) + 2)
+      min_chrome = min_title > min_foot ? min_title : min_foot
+      if inner_w + (pad_x * 2) < min_chrome
+        inner_w = min_chrome - (pad_x * 2)
+        inner_w = 1 if inner_w < 1
+      end
+    end
+
+    full_inner = inner_w + (pad_x * 2)
+    h_char = bc["h"]
+    v_bar = _tui_paint(bfg, bc["v"])
+
+    # Top border (with optional title)
+    if title.empty?
+      top_line = _tui_paint(bfg, "#{bc["tl"]}#{h_char * full_inner}#{bc["tr"]}")
+    else
+      t_styled = title_fg.empty? ? title : _tui_paint(title_fg, title)
+      t_vis = width(title)
+      rem = full_inner - t_vis - 3
+      rem = 0 if rem < 0
+      top_line = _tui_paint(bfg, "#{bc["tl"]}#{h_char}") + " #{t_styled} " + _tui_paint(bfg, "#{h_char * rem}#{bc["tr"]}")
+    end
+
+    # Bottom border (with optional footer)
+    if footer.empty?
+      bot_line = _tui_paint(bfg, "#{bc["bl"]}#{h_char * full_inner}#{bc["br"]}")
+    else
+      f_styled = dim(footer)
+      f_vis = width(footer)
+      rem = full_inner - f_vis - 3
+      rem = 0 if rem < 0
+      bot_line = _tui_paint(bfg, "#{bc["bl"]}#{h_char * rem}") + " #{f_styled} " + _tui_paint(bfg, "#{h_char}#{bc["br"]}")
+    end
+
+    out = [top_line]
+    empty_row = "#{v_bar}#{" " * full_inner}#{v_bar}"
+    pad_y.times { out.push(empty_row) }
+
+    px_str = " " * pad_x
+    raw_lines.each do |line|
+      clipped = width(line) > inner_w ? truncate(line, inner_w) : line
+      aligned = align_line(clipped, inner_w, align_m)
+      out.push("#{v_bar}#{px_str}#{aligned}#{px_str}#{v_bar}")
+    end
+
+    pad_y.times { out.push(empty_row) }
+    out.push(bot_line)
+    out.join("\n")
+  end
+
+  def panel(title, content, opts = {})
+    merged = opts.merge({ title: title })
+    box(content, merged)
+  end
+
+  # Place multiple multi-line blocks side by side
+  def hstack(blocks, opts = {})
+    return "" if blocks.empty?
+    gap = opts.fetch("gap", 2)
+    align_v = opts.fetch("align", :top)
+    spacer = " " * gap
+
+    parsed = []
+    max_h = 0
+    blocks.each do |b|
+      ls = _tui_split_lines(b)
+      w = lines_width(ls)
+      max_h = ls.size if ls.size > max_h
+      parsed.push({ lines: ls, width: w })
+    end
+
+    # Vertically pad each block to max_h
+    padded = []
+    parsed.each do |pb|
+      ls = pb["lines"]
+      w = pb["width"]
+      diff = max_h - ls.size
+      top_pad = align_v == :bottom ? diff : (align_v == :middle ? diff / 2 : 0)
+      bot_pad = diff - top_pad
+      norm = []
+      top_pad.times { norm.push(" " * w) }
+      ls.each { |l| norm.push(pad_right(l, w)) }
+      bot_pad.times { norm.push(" " * w) }
+      padded.push(norm)
+    end
+
+    rows = []
+    r = 0
+    while r < max_h
+      parts = []
+      padded.each { |col| parts.push(col[r]) }
+      rows.push(parts.join(spacer))
+      r += 1
+    end
+    rows.join("\n")
+  end
+
+  # Stack multiple multi-line blocks vertically
+  def vstack(blocks, opts = {})
+    return "" if blocks.empty?
+    gap = opts.fetch("gap", 0)
+    align_h = opts.fetch("align", :left)
+
+    if align_h == :left && gap == 0
+      return blocks.map { |b| b.to_s }.join("\n")
+    end
+
+    all_blocks = blocks.map { |b| _tui_split_lines(b) }
+    max_w = 0
+    all_blocks.each do |ls|
+      w = lines_width(ls)
+      max_w = w if w > max_w
+    end
+
+    out = []
+    bi = 0
+    while bi < all_blocks.size
+      if bi > 0
+        gap.times { out.push("") }
+      end
+      all_blocks[bi].each do |l|
+        out.push(align_h == :left ? l : align_line(l, max_w, align_h))
+      end
+      bi += 1
+    end
+    out.join("\n")
+  end
+
+  def rule(title = "", opts = {})
+    w = opts.fetch("width", nil)
+    w = size()["cols"] if w == nil
+    ch = opts.fetch("char", "─")
+    rfg = _tui_fg_code(opts.fetch("fg", :gray))
+    tfg = _tui_fg_code(opts.fetch("title_fg", :bold))
+    al = opts.fetch("align", :left)
+    t = title.to_s
+
+    if t.empty?
+      return _tui_paint(rfg, ch * w)
+    end
+
+    tw = width(t) + 2
+    rem = w - tw
+    return _tui_paint(tfg, t) if rem <= 0
+    t_styled = tfg.empty? ? t : _tui_paint(tfg, t)
+
+    if al == :center
+      lp = rem / 2
+      rp = rem - lp
+      "#{_tui_paint(rfg, ch * lp)} #{t_styled} #{_tui_paint(rfg, ch * rp)}"
+    elsif al == :right
+      lp = rem - 2
+      lp = 0 if lp < 0
+      rp = rem - lp
+      "#{_tui_paint(rfg, ch * lp)} #{t_styled} #{_tui_paint(rfg, ch * rp)}"
+    else
+      lp = rem >= 2 ? 2 : rem
+      rp = rem - lp
+      "#{_tui_paint(rfg, ch * lp)} #{t_styled} #{_tui_paint(rfg, ch * rp)}"
+    end
+  end
+
+  def columns(left, right, opts = {})
+    w = opts.fetch("width", nil)
+    w = size()["cols"] if w == nil
+    lw = width(left)
+    rw = width(right)
+    gap = w - lw - rw
+    gap = 1 if gap < 1
+    "#{left}#{" " * gap}#{right}"
+  end
+
+  def status_bar(left, right = "", opts = {})
+    w = opts.fetch("width", nil)
+    w = size()["cols"] if w == nil
+    bg_c = _tui_bg_code(opts.fetch("bg", :blue))
+    fg_c = _tui_fg_code(opts.fetch("fg", :bright_white))
+    inner = w - 2
+    inner = 1 if inner < 1
+    body = right.to_s.empty? ? pad_right(left.to_s, inner) : columns(left.to_s, right.to_s, { width: inner })
+    "\e[1;#{fg_c};#{bg_c}m #{body} \e[0m"
+  end
+
+  # -- Data Widgets --
+
+  def table(headers, rows, opts = {})
+    bkind     = opts.fetch("border", :rounded)
+    bfg       = _tui_fg_code(opts.fetch("border_fg", :gray))
+    hfg       = _tui_fg_code(opts.fetch("header_fg", :cyan))
+    aligns    = opts.fetch("align", [])
+    pad       = opts.fetch("pad", 1)
+    compact   = (bkind == :compact)
+    bc        = _tui_border_chars(compact ? :single : bkind)
+
+    ncols = headers.size
+    rows.each { |r| ncols = r.size if r.size > ncols }
+    return "" if ncols == 0
+
+    widths = []
+    c = 0
+    while c < ncols
+      hw = c < headers.size ? width(headers[c].to_s) : 0
+      widths.push(hw)
+      c += 1
+    end
+    rows.each do |r|
+      c = 0
+      while c < r.size
+        cw = width(r[c].to_s)
+        widths[c] = cw if cw > widths[c]
+        c += 1
+      end
+    end
+
+    pad_s = " " * pad
+    h_ch = bc["h"]
+    v_ch = _tui_paint(bfg, bc["v"])
+
+    # Build horizontal separator line
+    make_sep = ->(l, m, r_ch) {
+      segs = widths.map { |w| h_ch * (w + pad * 2) }
+      _tui_paint(bfg, "#{l}#{segs.join(m)}#{r_ch}")
+    }
+
+    format_row = ->(cells, is_header) {
+      parts = []
+      ci = 0
+      while ci < ncols
+        raw = ci < cells.size ? cells[ci].to_s : ""
+        al = ci < aligns.size ? aligns[ci] : :left
+        cell_txt = align_line(raw, widths[ci], al)
+        if is_header
+          cell_txt = "\e[1;#{hfg}m#{cell_txt}\e[0m" unless hfg.empty?
+        end
+        parts.push("#{pad_s}#{cell_txt}#{pad_s}")
+        ci += 1
+      end
+      if compact
+        parts.join(" ")
+      else
+        "#{v_ch}#{parts.join(v_ch)}#{v_ch}"
+      end
+    }
+
+    out = []
+    if compact
+      out.push(format_row.call(headers, true)) unless headers.empty?
+      segs = widths.map { |w| h_ch * (w + pad * 2) }
+      out.push(_tui_paint(bfg, segs.join(" ")))
+      rows.each { |r| out.push(format_row.call(r, false)) }
+    else
+      out.push(make_sep.call(bc["tl"], bc["tt"], bc["tr"]))
+      unless headers.empty?
+        out.push(format_row.call(headers, true))
+        out.push(make_sep.call(bc["lt"], bc["x"], bc["rt"]))
+      end
+      rows.each { |r| out.push(format_row.call(r, false)) }
+      out.push(make_sep.call(bc["bl"], bc["bt"], bc["br"]))
+    end
+    out.join("\n")
+  end
+
+  # Aligned Key-Value block (accepts Array of [k, v] pairs or a Hash)
+  def kv(data, opts = {})
+    kfg = _tui_fg_code(opts.fetch("key_fg", :gray))
+    sep = opts.fetch("sep", "  ")
+    indent = " " * opts.fetch("indent", 0)
+
+    pairs = []
+    # Support either Hash or Array of [k, v] pairs
+    if data.inspect.start_with?("{")
+      data.each { |k, v| pairs.push([k.to_s, v.to_s]) }
+    else
+      data.each { |p| pairs.push([p[0].to_s, p[1].to_s]) }
+    end
+
+    max_k = 0
+    pairs.each do |p|
+      kw = width(p[0])
+      max_k = kw if kw > max_k
+    end
+
+    lines = []
+    pairs.each do |p|
+      k_padded = pad_right(p[0], max_k)
+      k_styled = kfg.empty? ? k_padded : _tui_paint(kfg, k_padded)
+      lines.push("#{indent}#{k_styled}#{sep}#{p[1]}")
+    end
+    lines.join("\n")
+  end
+
+  def progress(value, total = 100, opts = {})
+    w = opts.fetch("width", 28)
+    fg_c = _tui_fg_code(opts.fetch("fg", :green))
+    fill_ch = opts.fetch("fill_char", "█")
+    empty_ch = opts.fetch("empty_char", "░")
+    label = opts.fetch("label", "").to_s
+    show_pct = opts.fetch("show_pct", true)
+
+    ratio = total > 0 ? (value.to_f / total.to_f) : 0.0
+    ratio = 0.0 if ratio < 0.0
+    ratio = 1.0 if ratio > 1.0
+    filled = (ratio * w).to_i
+    filled = w if filled > w
+    empty = w - filled
+    pct = (ratio * 100.0).to_i
+
+    bar = _tui_paint(fg_c, fill_ch * filled) + gray(empty_ch * empty)
+    parts = []
+    parts.push(label) unless label.empty?
+    parts.push(bar)
+    parts.push(bold("#{pad_left(pct.to_s, 3)}%")) if show_pct
+    parts.join(" ")
+  end
+
+  def bar_chart(items, opts = {})
+    bar_w = opts.fetch("width", 24)
+    fg_c = _tui_fg_code(opts.fetch("fg", :cyan))
+    show_val = opts.fetch("show_val", true)
+    ch = opts.fetch("char", "▇")
+
+    pairs = []
+    if items.inspect.start_with?("{")
+      items.each { |k, v| pairs.push([k.to_s, v.to_f, v.to_s]) }
+    else
+      items.each { |p| pairs.push([p[0].to_s, p[1].to_f, p[1].to_s]) }
+    end
+    return "" if pairs.empty?
+
+    max_l = 0
+    max_v = 0.0
+    pairs.each do |p|
+      lw = width(p[0])
+      max_l = lw if lw > max_l
+      max_v = p[1] if p[1] > max_v
+    end
+
+    lines = []
+    pairs.each do |p|
+      n = max_v > 0.0 ? ((p[1] / max_v) * bar_w).to_i : 0
+      n = 1 if n == 0 && p[1] > 0.0
+      lbl = pad_right(p[0], max_l)
+      bar = _tui_paint(fg_c, ch * n)
+      val_s = show_val ? " #{dim(p[2])}" : ""
+      lines.push("#{lbl}  #{bar}#{val_s}")
+    end
+    lines.join("\n")
+  end
+
+  def sparkline(values, opts = {})
+    return "" if values.empty?
+    fg_c = _tui_fg_code(opts.fetch("fg", :cyan))
+    blocks = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+    mn = values[0].to_f
+    mx = values[0].to_f
+    values.each do |v|
+      f = v.to_f
+      mn = f if f < mn
+      mx = f if f > mx
+    end
+    span = mx - mn
+    out = []
+    values.each do |v|
+      idx = span > 0.0 ? (((v.to_f - mn) / span) * 7.0).to_i : 3
+      idx = 0 if idx < 0
+      idx = 7 if idx > 7
+      out.push(blocks[idx])
+    end
+    _tui_paint(fg_c, out.join(""))
+  end
+
+  def _render_tree_nodes(nodes, prefix, bfg, out)
+    i = 0
+    while i < nodes.size
+      node = nodes[i]
+      is_last = (i == nodes.size - 1)
+      branch = _tui_paint(bfg, is_last ? "└─ " : "├─ ")
+      next_prefix = prefix + _tui_paint(bfg, is_last ? "   " : "│  ")
+      if node.inspect.start_with?("{")
+        lbl = node.fetch("label", "").to_s
+        out.push("#{prefix}#{branch}#{lbl}")
+        kids = node.fetch("children", [])
+        _render_tree_nodes(kids, next_prefix, bfg, out) unless kids.empty?
+      else
+        out.push("#{prefix}#{branch}#{node}")
+      end
+      i += 1
+    end
+  end
+
+  def tree(root_label, nodes, opts = {})
+    bfg = _tui_fg_code(opts.fetch("branch_fg", :gray))
+    out = [bold(root_label.to_s)]
+    _render_tree_nodes(nodes, "", bfg, out)
+    out.join("\n")
+  end
+
+  # Lightweight terminal Markdown renderer (great for LLM/agent output!)
+  def _render_md_inline(line)
+    # Inline code `...`
+    s = line.gsub(/`([^`]+)`/, "\e[33m$1\e[0m")
+    # Bold **...**
+    s = s.gsub(/\*\*([^*]+)\*\*/, "\e[1m$1\e[0m")
+    # Italic *...*
+    s = s.gsub(/\*([^*]+)\*/, "\e[3m$1\e[0m")
+    s
+  end
+
+  def markdown(text, opts = {})
+    w = opts.fetch("width", 76)
+    out = []
+    in_code = false
+    code_buf = []
+    code_lang = ""
+
+    _tui_split_lines(text).each do |line|
+      trimmed = line.strip
+      if trimmed.start_with?("```")
+        if !in_code
+          in_code = true
+          code_lang = trimmed.slice(3, trimmed.size).strip
+          code_buf = []
+        else
+          in_code = false
+          out.push(box(code_buf.join("\n"), {
+            title: code_lang.empty? ? "code" : code_lang,
+            border: :rounded,
+            border_fg: :gray,
+            title_fg: :yellow,
+            width: w
+          }))
+        end
+        next
+      end
+
+      if in_code
+        code_buf.push(yellow(line))
+        next
+      end
+
+      if trimmed.start_with?("### ")
+        out.push(bold(cyan(trimmed.slice(4, trimmed.size))))
+      elsif trimmed.start_with?("## ")
+        out.push(bold(magenta(trimmed.slice(3, trimmed.size))))
+      elsif trimmed.start_with?("# ")
+        out.push(rule(trimmed.slice(2, trimmed.size), { width: w, fg: :cyan, title_fg: :bold }))
+      elsif trimmed == "---" || trimmed == "***"
+        out.push(rule("", { width: w, fg: :gray }))
+      elsif trimmed.start_with?("> ")
+        quote_body = _render_md_inline(trimmed.slice(2, trimmed.size))
+        out.push("#{cyan("│")} #{italic(quote_body)}")
+      elsif trimmed.start_with?("- ") || trimmed.start_with?("* ")
+        item_body = _render_md_inline(trimmed.slice(2, trimmed.size))
+        out.push("  #{cyan("•")} #{item_body}")
+      else
+        out.push(_render_md_inline(line))
+      end
+    end
+
+    if in_code && !code_buf.empty?
+      out.push(box(code_buf.join("\n"), { title: "code", border: :rounded, border_fg: :gray, width: w }))
+    end
+    out.join("\n")
+  end
+
+  def spinner(label = "", opts = {})
+    TuiSpinner.new(label, opts)
+  end
+
+  def spin(label = "", opts = {})
+    sp = TuiSpinner.new(label, opts)
+    sp.tick
+    begin
+      res = yield(sp)
+      sp.succeed(opts.fetch("done", label))
+      res
+    rescue StandardError => e
+      sp.fail("#{label} (#{e.message})")
+      raise e
+    end
+  end
+
+  # -- AI / Agentic TUI Helpers --
+
+  def chat_msg(role, text, opts = {})
+    color = opts.fetch("color", role.to_s.downcase == "user" ? :cyan : :green)
+    w = opts.fetch("width", nil)
+    render_md = opts.fetch("markdown", true)
+    body = render_md ? markdown(text, { width: w != nil ? (w - 4) : 72 }) : text.to_s
+    box(body, {
+      title: role.to_s,
+      border: opts.fetch("border", :rounded),
+      border_fg: color,
+      title_fg: color,
+      width: w,
+      pad_x: 1,
+      wrap: w != nil
+    })
+  end
+
+  def tool_call(name, args = nil, opts = {})
+    max_w = opts.fetch("max_width", 80)
+    arg_s = args == nil ? "" : truncate(JSON.stringify(args), max_w)
+    "  #{yellow("⚡ tool")}  #{bold(name)} #{dim(arg_s)}"
+  end
+
+  def tool_result(name, output, opts = {})
+    ok = opts.fetch("ok", true)
+    max_w = opts.fetch("max_width", 80)
+    flat = output.to_s.gsub("\n", " ").strip
+    preview = truncate(flat, max_w)
+    if ok
+      "  #{green("✓")} #{dim("#{name}: #{preview}")}"
+    else
+      "  #{red("✗")} #{red("#{name}: #{preview}")}"
+    end
+  end
+
+  # -- Interactive Prompts --
+
+  def prompt(label, opts = {})
+    default_v = opts.fetch("default", "").to_s
+    accent = opts.fetch("accent", :cyan)
+    def_hint = default_v.empty? ? "" : " #{dim("[#{default_v}]")}"
+    print "#{fg(accent, "?")} #{bold(label)}#{def_hint}#{fg(accent, " ❯")} "
+    line = gets
+    return default_v if line == nil
+    val = line.strip
+    val.empty? ? default_v : val
+  end
+
+  def confirm(label, opts = {})
+    default_yes = opts.fetch("default", true)
+    hint = default_yes ? "[Y/n]" : "[y/N]"
+    accent = opts.fetch("accent", :yellow)
+    print "#{fg(accent, "?")} #{bold(label)} #{dim(hint)} "
+    if tty?
+      ans = nil
+      raw_mode do
+        while ans == nil
+          ev = read_key()
+          k = ev["key"]
+          ch = ev["char"].downcase
+          if k == :enter
+            ans = default_yes
+          elsif k == :esc || k == :ctrl_c || k == :eof || ch == "n"
+            ans = false
+          elsif ch == "y"
+            ans = true
+          end
+        end
+      end
+      puts ans ? green("yes") : red("no")
+      return ans
+    else
+      line = gets
+      return default_yes if line == nil
+      s = line.strip.downcase
+      return default_yes if s.empty?
+      s == "y" || s == "yes"
+    end
+  end
+
+  def select(label, options, opts = {})
+    return nil if options.empty?
+    idx = opts.fetch("initial", 0)
+    idx = 0 if idx < 0 || idx >= options.size
+    accent = opts.fetch("accent", :cyan)
+    is_t = tty?
+
+    draw_menu = ->(cur_idx, first_draw) {
+      if is_t && !first_draw
+        @term.up(options.size + 1)
+      end
+      if is_t
+        print "\e[2K#{fg(accent, "?")} #{bold(label)} #{dim("(↑/↓, Enter)")}\r\n"
+        i = 0
+        while i < options.size
+          if i == cur_idx
+            print "\e[2K  #{fg(accent, "❯")} #{bold(fg(accent, options[i]))}\r\n"
+          else
+            print "\e[2K    #{dim(options[i])}\r\n"
+          end
+          i += 1
+        end
+      end
+    }
+
+    chosen = nil
+    raw_mode do
+      @term.hide_cursor if is_t
+      begin
+        draw_menu.call(idx, true)
+        done = false
+        while !done
+          ev = read_key()
+          k = ev["key"]
+          ch = ev["char"]
+          if k == :up || ch == "k"
+            idx = (idx - 1 + options.size) % options.size
+            draw_menu.call(idx, false)
+          elsif k == :down || ch == "j"
+            idx = (idx + 1) % options.size
+            draw_menu.call(idx, false)
+          elsif k == :enter
+            chosen = options[idx]
+            done = true
+          elsif k == :esc || k == :ctrl_c || k == :eof || ch == "q"
+            chosen = nil
+            done = true
+          end
+        end
+      ensure
+        if is_t
+          @term.up(options.size + 1)
+          (options.size + 1).times { print "\e[2K\r\n" }
+          @term.up(options.size + 1)
+          @term.show_cursor
+          val_s = chosen == nil ? dim("(cancelled)") : fg(accent, chosen)
+          puts "#{green("✓")} #{bold(label)} #{val_s}"
+        end
+      end
+    end
+    chosen
+  end
+
+  def multi_select(label, options, opts = {})
+    return [] if options.empty?
+    idx = 0
+    accent = opts.fetch("accent", :cyan)
+    is_t = tty?
+    picked = {}
+    opts.fetch("selected", []).each { |v| picked[v.to_s] = true }
+
+    draw_menu = ->(cur_idx, first_draw) {
+      if is_t && !first_draw
+        @term.up(options.size + 1)
+      end
+      if is_t
+        print "\e[2K#{fg(accent, "?")} #{bold(label)} #{dim("(↑/↓, Space toggle, Enter confirm)")}\r\n"
+        i = 0
+        while i < options.size
+          opt = options[i]
+          on = picked.fetch(opt.to_s, false)
+          mark = on ? green("◉") : dim("○")
+          if i == cur_idx
+            print "\e[2K  #{fg(accent, "❯")} #{mark} #{bold(opt)}\r\n"
+          else
+            print "\e[2K    #{mark} #{opt}\r\n"
+          end
+          i += 1
+        end
+      end
+    }
+
+    cancelled = false
+    raw_mode do
+      @term.hide_cursor if is_t
+      begin
+        draw_menu.call(idx, true)
+        done = false
+        while !done
+          ev = read_key()
+          k = ev["key"]
+          ch = ev["char"]
+          if k == :up || ch == "k"
+            idx = (idx - 1 + options.size) % options.size
+            draw_menu.call(idx, false)
+          elsif k == :down || ch == "j"
+            idx = (idx + 1) % options.size
+            draw_menu.call(idx, false)
+          elsif k == :space
+            key_s = options[idx].to_s
+            picked[key_s] = !picked.fetch(key_s, false)
+            draw_menu.call(idx, false)
+          elsif ch == "a"
+            all_on = true
+            options.each { |o| all_on = false unless picked.fetch(o.to_s, false) }
+            options.each { |o| picked[o.to_s] = !all_on }
+            draw_menu.call(idx, false)
+          elsif k == :enter
+            done = true
+          elsif k == :esc || k == :ctrl_c || k == :eof || ch == "q"
+            cancelled = true
+            done = true
+          end
+        end
+      ensure
+        if is_t
+          @term.up(options.size + 1)
+          (options.size + 1).times { print "\e[2K\r\n" }
+          @term.up(options.size + 1)
+          @term.show_cursor
+        end
+      end
+    end
+
+    res = []
+    unless cancelled
+      options.each { |o| res.push(o) if picked.fetch(o.to_s, false) }
+    end
+    if is_t
+      summary = cancelled ? dim("(cancelled)") : fg(accent, res.join(", "))
+      puts "#{green("✓")} #{bold(label)} #{summary}"
+    end
+    res
+  end
+
+  # -- Declarative Full-Screen App Loop --
+
+  def app(initial_state, opts = {})
+    a = TuiApp.new(initial_state, opts)
+    yield(a)
+    a.run
+  end
+end
+
+TUI = TuiNamespace.new

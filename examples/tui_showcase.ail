@@ -1,0 +1,103 @@
+# examples/tui_showcase.ail — Visual showcase of the AIL TUI standard library (`require "tui"`)
+#
+# Run:
+#   ./ail run examples/tui_showcase.ail
+
+require "tui"
+
+# 1. Header Banner using Lip-Gloss-style chainable `TUI.style`
+banner = TUI.style
+  .bold
+  .rgb(120, 220, 255)
+  .border(:rounded)
+  .border_fg(:cyan)
+  .title("AIL TUI Standard Library")
+  .footer("require \"tui\"")
+  .width(76)
+  .align(:center)
+  .pad(0, 2)
+  .render("Composable layouts · Unicode-safe boxes · Widgets · Interactive Apps")
+
+puts ""
+puts banner
+puts ""
+
+# 2. Side-by-side panels with `TUI.hstack` + `TUI.kv` + `TUI.sparkline` + `TUI.progress`
+left_panel = TUI.panel("Agent Runtime", TUI.kv([
+  ["Runtime",  TUI.bold("AIL v0.5.0")],
+  ["Status",   TUI.badge("ONLINE", :green)],
+  ["Sandbox",  TUI.cyan("cap.restrict (./)")],
+  ["Latency",  "#{TUI.sparkline([18, 22, 15, 29, 41, 24, 19, 14, 17, 21], fg: :green)} #{TUI.dim("21ms")}"]
+]), border: :rounded, border_fg: :cyan, width: 37)
+
+right_panel = TUI.panel("Budget & Throughput", TUI.vstack([
+  TUI.progress(68, 100, width: 20, fg: :cyan,   label: "Tokens "),
+  TUI.progress(42, 100, width: 20, fg: :green,  label: "Cost   "),
+  TUI.progress(85, 100, width: 20, fg: :yellow, label: "Context"),
+  TUI.dim("Window: 12,480 / 16,384 tok")
+]), border: :rounded, border_fg: :magenta, width: 37)
+
+puts TUI.hstack([left_panel, right_panel], gap: 2)
+puts ""
+
+# 3. Auto-sized ANSI-aware Unicode table
+puts TUI.rule("Active Agents", width: 76, fg: :gray, title_fg: :cyan)
+puts TUI.table(
+  ["Agent", "Protocol", "Status", "Turns", "Cost"],
+  [
+    [TUI.bold("CodingAgent"),  "MCP stdio", TUI.green("● Ready"),  "4",  "$0.012"],
+    [TUI.bold("TriageFlow"),   "System 1",  TUI.green("● Ready"),  "12", "$0.004"],
+    [TUI.bold("VelvetDealer"), "A2A HTTP",  TUI.yellow("◐ Shift"), "20", "$0.031"],
+    [TUI.bold("ResearchBot"),  "A2A + RAG", TUI.cyan("◉ Busy"),   "7",  "$0.019"]
+  ],
+  border: :rounded,
+  border_fg: :gray,
+  header_fg: :cyan,
+  align: [:left, :left, :left, :right, :right]
+)
+puts ""
+
+# 4. Horizontal bar chart + File tree side by side
+chart_box = TUI.panel("Token Share by Agent", TUI.bar_chart([
+  ["VelvetDealer", 4820],
+  ["ResearchBot",  3410],
+  ["CodingAgent",  2890],
+  ["TriageFlow",   1360]
+], width: 16, fg: :yellow), border: :single, border_fg: :yellow, width: 39)
+
+tree_box = TUI.panel("Workspace", TUI.tree("ail/", [
+  { label: TUI.cyan("lib/"), children: ["tui.ail"] },
+  { label: TUI.cyan("examples/"), children: [
+    "tui_showcase.ail",
+    "tui_dashboard.ail",
+    "a2a_poker_casino/"
+  ] },
+  "Makefile"
+]), border: :single, border_fg: :green, width: 35)
+
+puts TUI.hstack([chart_box, tree_box], gap: 2)
+puts ""
+
+# 5. Agent UI Helpers & Terminal Markdown
+puts TUI.rule("Agent Stream & Markdown Preview", width: 76, fg: :gray, title_fg: :magenta)
+puts TUI.tool_call("read_file", { path: "lib/tui.ail", start: 1 })
+puts TUI.tool_result("read_file", "Loaded 580 lines of AIL TUI primitives", ok: true)
+puts ""
+
+md = <<~MD
+  ## Release Notes
+  Building rich TUIs in AIL is now **clean** and *composable*:
+  - Exact Unicode & emoji column width via `String#display_width`
+  - Chainable `TUI.style` builder with 16-color, 256-color, and 24-bit RGB
+  > Tip: Run `examples/tui_dashboard.ail` for a live keyboard-driven TUI app!
+MD
+puts TUI.chat_msg("Assistant", md, color: :green, width: 76)
+puts ""
+
+# 6. Spinner & Status Bar
+TUI.spin("Validating layout geometry", done: "All widgets rendered with exact column alignment") do |sp|
+  sp.tick
+end
+puts ""
+puts TUI.status_bar(" ♠ AIL TUI v0.5.0 ", " 76 cols · Unicode + ANSI safe ", bg: :blue, fg: :bright_white, width: 76)
+puts ""

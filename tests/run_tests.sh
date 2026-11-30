@@ -62,6 +62,15 @@ pass "check examples/a2a_poker/table.ail"
 $AIL check examples/a2a_poker_casino/casino.ail >/dev/null || fail "check a2a_poker_casino/casino.ail"
 pass "check examples/a2a_poker_casino/casino.ail"
 
+$AIL check lib/tui.ail >/dev/null || fail "check lib/tui.ail"
+pass "check lib/tui.ail"
+
+$AIL check examples/tui_showcase.ail >/dev/null || fail "check tui_showcase.ail"
+pass "check examples/tui_showcase.ail"
+
+$AIL check examples/tui_dashboard.ail >/dev/null || fail "check tui_dashboard.ail"
+pass "check examples/tui_dashboard.ail"
+
 if $AIL check tests/bad_unbounded_cycle.ail >/dev/null 2>&1; then
     fail "bad_unbounded_cycle.ail should have been rejected"
 else
@@ -340,6 +349,36 @@ echo "$CASINO_OUT" | grep -q 'Evelyn' || fail "casino rotated dealer Evelyn ($CA
 echo "$CASINO_OUT" | grep -q "DEALER'S SECRET LEDGER:" || fail "casino dealer secret ledger ($CASINO_OUT)"
 echo "$CASINO_OUT" | grep -q 'subtle card slips' || fail "casino dealer sleight-of-hand ($CASINO_OUT)"
 pass "examples/a2a_poker_casino/ 4 live A2A HTTP servers, silent dealer card control, psychology & shift rotation"
+
+echo "=== 16. TUI Standard Library (lib/tui.ail) ==="
+TUI_SHOW=$($AIL run examples/tui_showcase.ail)
+echo "$TUI_SHOW" | grep -q 'AIL TUI Standard Library' || fail "tui_showcase banner ($TUI_SHOW)"
+echo "$TUI_SHOW" | grep -q 'VelvetDealer' || fail "tui_showcase table & chart ($TUI_SHOW)"
+echo "$TUI_SHOW" | grep -q 'All widgets rendered with exact column alignment' || fail "tui_showcase spinner ($TUI_SHOW)"
+echo "$TUI_SHOW" | grep -q 'Release Notes' || fail "tui_showcase markdown chat_msg ($TUI_SHOW)"
+pass "examples/tui_showcase.ail styles, hstack, tables, charts, tree, markdown & spinner"
+
+TUI_DASH=$(printf '\033[B\t r q' | $AIL run examples/tui_dashboard.ail)
+echo "$TUI_DASH" | grep -q 'Event Log: VelvetDealer' || fail "tui_dashboard arrow+tab navigation ($TUI_DASH)"
+echo "$TUI_DASH" | grep -q 'tick #1  status -> paused' || fail "tui_dashboard space toggle ($TUI_DASH)"
+echo "$TUI_DASH" | grep -q 'ticks=2, selected=VelvetDealer' || fail "tui_dashboard tick & clean exit ($TUI_DASH)"
+pass "examples/tui_dashboard.ail full-screen TUI.app keyboard navigation & state loop"
+
+cat > /tmp/ail_tui_unit.ail <<'EOF'
+require "tui"
+raise "chr" unless 65.chr == "A"
+raise "ord" unless "A".ord == 65
+raise "bytes" unless "AB".bytes.join(",") == "65,66"
+raise "width-ansi" unless TUI.width(TUI.bold(TUI.cyan("hello"))) == 5
+raise "width-emoji" unless TUI.width("⚡ ok") == 5
+choice = TUI.select("Pick", ["Alpha", "Beta", "Gamma"])
+picks  = TUI.multi_select("Tags", ["fast", "safe", "fun"])
+puts "select=#{choice}|multi=#{picks.join(",")}"
+EOF
+TUI_UNIT=$(printf '\033[B\r \033[B\033[B \r' | $AIL run /tmp/ail_tui_unit.ail)
+rm -f /tmp/ail_tui_unit.ail
+echo "$TUI_UNIT" | grep -q 'select=Beta|multi=fast,fun' || fail "tui interactive select/multi_select ($TUI_UNIT)"
+pass "lib/tui.ail ANSI/Unicode width, Int#chr, String#bytes & interactive select/multi_select"
 
 echo ""
 echo "All $PASS tests passed!"

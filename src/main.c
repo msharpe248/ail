@@ -17,6 +17,25 @@
 #define AIL_VERSION "0.5.0"
 
 static volatile pid_t g_child_pid = 0;
+static char g_exe_dir[PATH_MAX] = "";
+
+static void init_exe_dir(const char *argv0) {
+    if (!argv0 || !argv0[0]) return;
+    char resolved[PATH_MAX];
+    const char *src = realpath(argv0, resolved) ? resolved : argv0;
+    const char *slash = strrchr(src, '/');
+    if (slash) {
+        size_t dlen = (size_t)(slash - src);
+        if (dlen >= sizeof(g_exe_dir)) dlen = sizeof(g_exe_dir) - 1;
+        memcpy(g_exe_dir, src, dlen);
+        g_exe_dir[dlen] = '\0';
+    }
+}
+
+static bool file_exists(const char *path) {
+    struct stat st;
+    return path && path[0] && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
 
 static void forward_signal(int sig) {
     if (g_child_pid > 0) kill(g_child_pid, sig);
@@ -66,8 +85,19 @@ typedef struct {
     size_t active_len;
 } RequireState;
 
+static void append_ail_ext(const char *in, char *out, size_t cap) {
+    size_t len = strlen(in);
+    if (len < 4 || strcmp(in + len - 4, ".ail") != 0) {
+        snprintf(out, cap, "%s.ail", in);
+    } else {
+        snprintf(out, cap, "%s", in);
+    }
+}
+
 static void resolve_req_path(const char *from_file, const char *req, char *out, size_t cap) {
     char combined[PATH_MAX];
+    bool is_explicit_path = (req[0] == '/' ||
+                             (req[0] == '.' && (req[1] == '/' || (req[1] == '.' && req[2] == '/'))));
     if (req[0] == '/') {
         snprintf(combined, sizeof(combined), "%s", req);
     } else {
@@ -82,11 +112,25 @@ static void resolve_req_path(const char *from_file, const char *req, char *out, 
             snprintf(combined, sizeof(combined), "%s", req);
         }
     }
-    size_t clen = strlen(combined);
-    if (clen < 4 || strcmp(combined + clen - 4, ".ail") != 0) {
-        snprintf(out, cap, "%s.ail", combined);
-    } else {
-        snprintf(out, cap, "%s", combined);
+    append_ail_ext(combined, out, cap);
+    if (is_explicit_path || file_exists(out)) return;
+
+    /* Bare module name (e.g. `require "tui"`): search standard library paths */
+    char cand[PATH_MAX];
+    const char *env_lib = getenv("AIL_LIB");
+    if (env_lib && env_lib[0]) {
+        snprintf(combined, sizeof(combined), "%s/%s", env_lib, req);
+        append_ail_ext(combined, cand, sizeof(cand));
+        if (file_exists(cand)) { snprintf(out, cap, "%s", cand); return; }
+    }
+    snprintf(combined, sizeof(combined), "lib/%s", req);
+    append_ail_ext(combined, cand, sizeof(cand));
+    if (file_exists(cand)) { snprintf(out, cap, "%s", cand); return; }
+
+    if (g_exe_dir[0]) {
+        snprintf(combined, sizeof(combined), "%s/lib/%s", g_exe_dir, req);
+        append_ail_ext(combined, cand, sizeof(cand));
+        if (file_exists(cand)) { snprintf(out, cap, "%s", cand); return; }
     }
 }
 
@@ -437,6 +481,7 @@ static int run_repl(const char *env_file) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 0) init_exe_dir(argv[0]);
     if (argc < 2) {
         usage();
         return 1;

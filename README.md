@@ -101,11 +101,12 @@ ail version                               Print version
 | Directory | Contents |
 |---|---|
 | [`src/`](src/README.md) | Zero-dependency C11 compiler (`lexer`, `parser`, `ast`, `require` loader, `sema`, `codegen`, CLI/REPL) |
-| [`runtime/ail/`](runtime/ail/README.md) | Layered MLWSVM `0.30.0` runtime modules (`core`, `agent`, `llm`, `mcp`, `skill`, `context`, `budget`, `s1`, `flow`, `vector`, `a2a`) |
-| [`examples/`](examples/README.md) | Runnable single-file & multi-file examples ([`support_desk/`](examples/support_desk/README.md)), plus mock and Ollama `.ail.env` configs |
-| [`docs/`](docs/README.md) | Programming Guide, Standard Library Reference, Examples Index, and Language Spec |
+| [`runtime/ail/`](runtime/ail/README.md) | Layered MLWSVM `0.30.1` runtime modules (`core`, `agent`, `llm`, `mcp`, `skill`, `context`, `budget`, `s1`, `flow`, `vector`, `a2a`) |
+| [`lib/`](lib/tui.ail) | Standard AIL libraries loaded via bare `require` (starting with `require "tui"` — composable terminal UI & full-screen app framework) |
+| [`examples/`](examples/README.md) | Runnable single-file & multi-file examples ([`support_desk/`](examples/support_desk/README.md), [`a2a_poker_casino/`](examples/a2a_poker_casino/README.md), [`tui_dashboard.ail`](examples/tui_dashboard.ail)), plus mock and Ollama `.ail.env` configs |
+| [`docs/`](docs/README.md) | Programming Guide, Class Reference, TUI Guide, Standard Library Reference, Examples Index, and Language Spec |
 | [`syntax/`](syntax/README.md) | Editor syntax highlighting for Vim/Neovim, VS Code/Cursor, Emacs, Nano, and `bat` |
-| [`tests/`](tests/README.md) | End-to-end deterministic test suite (36 tests) and negative compile-time fixtures |
+| [`tests/`](tests/README.md) | End-to-end deterministic test suite (42 tests) and negative compile-time fixtures |
 
 ---
 
@@ -113,6 +114,6 @@ ail version                               Print version
 
 ```sh
 make check-examples    # Static verification of every example
-make test              # 36 deterministic compiler, runtime, multi-file, REPL, MCP, Agent, Flow, RAG, A2A & bundle tests
+make test              # 42 deterministic compiler, runtime, multi-file, REPL, TUI, MCP, Agent, Flow, RAG, A2A & bundle tests
 make test-ollama       # Live end-to-end Agent, System 1 decide, and SSE streaming tests against local Ollama
 ```

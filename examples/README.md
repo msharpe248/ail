@@ -19,6 +19,8 @@ All examples are statically checked via `make check-examples`, and all determini
 | [`coding_harness/`](coding_harness/README.md) | [`coding_harness/mock.ail.env`](coding_harness/mock.ail.env) | **Coding agent TUI harness** (Claude Code / Antigravity / Codex-style) with VM-sandboxed workspace tools, live tool-call UI hooks, and interactive `[y/N]` approval guard |
 | [`a2a_poker/`](a2a_poker/README.md) | [`a2a_poker/mock.ail.env`](a2a_poker/mock.ail.env) | **3-Agent A2A Texas Hold'em Poker** — 3 live A2A HTTP servers (`A2A.start` + `A2A.connect`), Agent Card discovery, 7-card hand evaluation, and multi-agent betting |
 | [`a2a_poker_casino/`](a2a_poker_casino/README.md) | [`a2a_poker_casino/mock.ail.env`](a2a_poker_casino/mock.ail.env) | **4-Agent A2A Poker Casino ("The Velvet Room")** — silent Dealer A2A agent with subtle card control & shift rotation + 3 dynamic personality players with table talk, tilt/ego, and tantrums |
+| [`tui_showcase.ail`](tui_showcase.ail) | *(none)* | **TUI Standard Library Showcase (`require "tui"`)** — chainable `TUI.style`, `hstack`/`vstack`, Unicode-safe boxes, tables, bar charts, sparklines, trees, Markdown, and agent UI cards |
+| [`tui_dashboard.ail`](tui_dashboard.ail) | *(none)* | **Interactive Full-Screen TUI App (`TUI.app`)** — keyboard-driven multi-pane agent monitor (`↑`/`↓`, `Tab`, `Space`, `r`, `q`) with alternate screen, raw mode, and clean terminal restore |
 | [`full_spec_check.ail`](full_spec_check.ail) | *(none)* | Static verification (`./ail check examples/full_spec_check.ail`) exercising every language construct |
 
 ## Live Local Ollama Examples

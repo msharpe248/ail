@@ -1760,10 +1760,18 @@ mi_toi:
     ret recv
 mi_tof:
     strcmp I1, name, "to_f"
-    bnz I1, no_method
+    bnz I1, mi_chr
     cvt.f64.i64 F0, recv->AilInt.v
     call mk_float (F0) -> (R4)
     ret R4
+mi_chr:
+    strcmp I1, name, "chr"
+    bnz I1, no_method
+    lnew R4
+    mov I2, recv->AilInt.v
+    lpush R4, I2
+    ncall "text.from_chars" (R4) -> (R5)
+    ret R5
 
 ; -- Float methods --
 m_flt:
@@ -2046,7 +2054,7 @@ mstr_slice:
     ret R4
 mstr_sub:
     strcmp I1, name, "sub"
-    bnz I1, no_method
+    bnz I1, mstr_dwidth
     mov R4, args[0]
     call to_str (args[1]) -> (R5)
     bisa R4, AilRegex, mstr_sre
@@ -2057,6 +2065,38 @@ mstr_sre:
     ncall "regex.compile" (R4->AilRegex.pattern, R4->AilRegex.flags) -> (R6)
     ncall "regex.replace" (R6, recv, R5, 1) -> (R7, I2)
     ret R7
+mstr_dwidth:
+    strcmp I1, name, "display_width"
+    bnz I1, mstr_bytes
+    ncall "text.width" (recv) -> (I2)
+    call mk_int (I2) -> (R4)
+    ret R4
+mstr_bytes:
+    strcmp I1, name, "bytes"
+    bnz I1, mstr_ord
+    lnew R4
+    ncall "str.len" (recv) -> (I2)
+    mov I3, 0
+mstr_bl:
+    bge I3, I2, mstr_bd
+    ncall "str.byte" (recv, I3) -> (I4)
+    call mk_int (I4) -> (R5)
+    lpush R4, R5
+    inc I3
+    jmp mstr_bl
+mstr_bd:
+    ret R4
+mstr_ord:
+    strcmp I1, name, "ord"
+    bnz I1, no_method
+    ncall "str.len" (recv) -> (I2)
+    bz I2, mstr_ord0
+    ncall "str.byte" (recv, 0) -> (I3)
+    call mk_int (I3) -> (R4)
+    ret R4
+mstr_ord0:
+    call mk_int (0) -> (R4)
+    ret R4
 
 ; -- Array (list) methods & Enumerable internal iterators --
 m_list:
@@ -2745,7 +2785,7 @@ bep_r:
 
 b_gets:
     strcmp I0, name, "gets"
-    bnz I0, b_ro
+    bnz I0, b_read_bytes
     ncall "io.flush"
     mov R3, @stdin_h
     bnz.r R3, 1f
@@ -2753,6 +2793,25 @@ b_gets:
     mov @stdin_h, R3
 1:  ncall "fs.read_line" (R3) -> (R4)
     ret R4
+
+b_read_bytes:
+    strcmp I0, name, "read_bytes"
+    bnz I0, b_ro
+    ncall "io.flush"
+    mov I1, 16
+    len I2, args
+    bz I2, 1f
+    call to_i64 (args[0]) -> (I1)
+1:  mov R3, @stdin_h
+    bnz.r R3, 2f
+    ncall "fs.stdin" -> (R3)
+    mov @stdin_h, R3
+2:  ncall "fs.read" (R3, I1) -> (R4)
+    len I2, R4
+    bz I2, 3f
+    strcat R5, R4
+    ret R5
+3:  ret null
 
 b_ro:
     strcmp I0, name, "read_only"
@@ -3227,6 +3286,8 @@ es_local:
     strcmp I0, name, "eputs"
     bz I0, hb_y
     strcmp I0, name, "gets"
+    bz I0, hb_y
+    strcmp I0, name, "read_bytes"
     bz I0, hb_y
     strcmp I0, name, "read_only"
     bz I0, hb_y

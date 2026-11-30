@@ -80,6 +80,7 @@ Boolean values produced by comparisons, predicates (`?` methods), and logical op
 | `.ms` / `.s` / `.m` | `Duration` | Converts integer to milliseconds, seconds, or minutes (e.g., `500.ms`, `30.s`, `2.m`) |
 | `.to_i` | `Int` | Returns itself |
 | `.to_f` | `Float` | Converts to floating-point |
+| `.chr` | `String` | Converts Unicode codepoint to a single UTF-8 character (`65.chr` → `"A"`) |
 
 ```ruby
 3.times { |i| print "#{i} " }   # => 0 1 2
@@ -152,6 +153,9 @@ Immutable UTF-8 text. Supports:
 | `.match?(pattern)` | `Bool` | Tests `Regex` (or pattern `String`) anywhere in the string |
 | `.sub(pattern, repl)` | `String` | Replaces the **first** occurrence (`String` or `Regex`) |
 | `.gsub(pattern, repl)` / `.replace(pattern, repl)` | `String` | Replaces **all** occurrences (`String` or `Regex`) |
+| `.display_width` | `Int` | Visible terminal column width (2 for wide CJK/emoji, 0 for combining marks) |
+| `.bytes` | `Array[Int]` | Array of raw UTF-8 byte values (`0..255`) |
+| `.ord` | `Int` | First byte value (or `0` if empty) |
 | `.to_i` / `.to_f` | `Int` / `Float` | Parses numeric value (returns `0` / `0.0` if non-numeric) |
 
 ### `Regex`
@@ -307,6 +311,7 @@ Low-level configuration helper module (prefer `$kind[:name]` for normal lookups)
 | `print(args...)` | `nil` | Prints each argument without a newline and flushes stdout immediately |
 | `eputs(args...)` | `nil` | Prints each argument followed by a newline to stderr |
 | `gets` | `String` / `nil` | Flushes stdout and reads one line from stdin (without trailing `\r\n`/`\n`); returns `nil` on EOF |
+| `read_bytes(max_n = 16)` | `String` / `nil` | Flushes stdout and reads up to `max_n` raw bytes from stdin (used by `require "tui"` for raw keyboard events); returns `nil` on EOF |
 | `sleep_ms(ms)` | `nil` | Sleeps the current process for `ms` milliseconds |
 | `budget(timeout:, cost:, tokens:, turns:)` | `Budget` | Constructs a budget specification for `within budget(...) do ... end` |
 | `read_only(path)` / `read_write(path)` | `Hash` | Filesystem capability grant descriptors for `capabilities fs: ...` |
@@ -376,6 +381,12 @@ All file operations automatically respect `capabilities fs:` restrictions when e
 | `Random.int(lo, hi)` | `Int` | Uniform random integer in `[lo, hi]` (inclusive) |
 | `Random.float` | `Float` | Uniform random float in `[0.0, 1.0)` |
 | `Random.seed(n)` | `nil` | Seeds the current process's PRNG for deterministic runs |
+
+### `TUI` (`require "tui"`)
+Standard library for composable Terminal UIs ([full guide in `TUI.md`](TUI.md)).
+- **Text & Styling:** `TUI.width`, `TUI.strip_ansi`, `TUI.truncate`, `TUI.wrap`, `TUI.style` (`TuiStyle` chainable builder), `TUI.bold`/`dim`/`red`/`green`/`cyan`/`rgb`/`badge`.
+- **Layouts & Widgets:** `TUI.box`, `TUI.panel`, `TUI.hstack`, `TUI.vstack`, `TUI.rule`, `TUI.columns`, `TUI.status_bar`, `TUI.table`, `TUI.kv`, `TUI.progress`, `TUI.bar_chart`, `TUI.sparkline`, `TUI.tree`, `TUI.markdown`, `TUI.spinner`/`TUI.spin`, `TUI.chat_msg`, `TUI.tool_call`, `TUI.tool_result`.
+- **Interactive Terminal & Apps:** `TUI.size`, `TUI.tty?`, `TUI.alt_screen`, `TUI.raw_mode`, `TUI.read_key`, `TUI.prompt`, `TUI.confirm`, `TUI.select`, `TUI.multi_select`, and `TUI.app` (`TuiApp` full-screen event loop).
 
 ---
 

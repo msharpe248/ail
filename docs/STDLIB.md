@@ -24,6 +24,7 @@ Complete reference for built-in types, methods, standard library modules, AI run
 | `.abs` | `Int` | Absolute value |
 | `.even?`, `.odd?` | `Bool` | Parity predicates |
 | `.to_i`, `.to_f` | `Int` / `Float` | Numeric conversions |
+| `.chr` | `String` | Single UTF-8 character from Unicode codepoint (`65.chr` → `"A"`) |
 
 ### `Decimal` (`0.25d`)
 Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
@@ -50,6 +51,9 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 | `.match?(regex_or_str)` | `Bool` | Linear-time regex test (also `=~` and `!~`) |
 | `.gsub(pat, repl)` / `.replace(pat, repl)` | `String` | Replace all matches (string or regex) |
 | `.sub(pat, repl)` | `String` | Replace first match (string or regex) |
+| `.display_width` | `Int` | Visible terminal column width (2 for CJK/emoji, 0 for combining marks) |
+| `.bytes` | `Array[Int]` | Raw UTF-8 byte values (`0..255`) |
+| `.ord` | `Int` | First byte value (or `0` if empty) |
 | `.to_i`, `.to_f` | `Int` / `Float` | Parse numeric string |
 
 ### `Array`
@@ -103,6 +107,7 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 * `print(a, ...)` — prints each argument without a trailing newline and flushes stdout immediately (`io.flush`).
 * `eputs(a, ...)` — prints each argument followed by a newline to standard error (`fs.stderr`).
 * `gets` — flushes stdout and reads the next line from standard input (`fs.stdin`, without trailing `\n`/`\r\n`), returning `String` or `nil` on EOF.
+* `read_bytes(max_n = 16)` — flushes stdout and reads up to `max_n` raw bytes from standard input (used by `require "tui"` for raw-mode single-keystroke & arrow-key input), returning `String` or `nil` on EOF.
 * `sleep_ms(ms)` — sleeps the current MLWSVM process for `ms` milliseconds.
 * `read_only(path)`, `read_write(path)` — capability descriptor constructors for `capabilities fs: ...`.
 * `budget(timeout: ..., cost: ..., tokens: ..., turns: ...)` — creates an `AilBudget` for `within`.
