@@ -5,7 +5,7 @@
 From the repository root:
 
 ```sh
-# 47 deterministic end-to-end tests (no external APIs or network required)
+# 51 deterministic end-to-end tests (no external APIs or network required)
 make test
 
 # Live end-to-end tests against a local Ollama server (http://127.0.0.1:11434)
@@ -34,3 +34,4 @@ make test-ollama
 14. **4-Agent A2A Poker Casino ([`examples/a2a_poker_casino/`](../examples/a2a_poker_casino/README.md)):** Silent Dealer A2A agent with hidden sentiment & professionalism-gated card control, dealer shift rotation, and 3 dynamic personality players with table talk, tilt/ego, and tantrums.
 15. **TUI Standard Library ([`lib/tui.ail`](../lib/tui.ail), [`examples/tui_showcase.ail`](../examples/tui_showcase.ail), [`examples/tui_dashboard.ail`](../examples/tui_dashboard.ail)):** Bare `require "tui"` resolution, ANSI/Unicode width alignment, styles/tables/charts/Markdown, interactive `select`/`multi_select`/`confirm`, piped keyboard navigation, and live real-PTY alt-screen/raw-mode verification.
 16. **First-Class Intent Router & LLM Model Router ([`examples/router_demo.ail`](../examples/router_demo.ail)):** Compile-time rejection of duplicate routes & invalid confidence ([`bad_router_dup.ail`](bad_router_dup.ail), [`bad_router_conf.ail`](bad_router_conf.ail)), tiered rule/semantic/System-1/fallback routing, live A2A target dispatch, `match_all`, `-->` composition, `.stream`, and `driver: "router"` model routing + automatic failover.
+17. **A2A Agent Registry ([`examples/a2a_registry_demo.ail`](../examples/a2a_registry_demo.ail), [`examples/a2a_registry_server.ail`](../examples/a2a_registry_server.ail)):** Local `A2A.start_registry` & `A2A.serve_registry`, `/.well-known/agent-card.json` auto-fetch, skill/tag filtering, semantic `search`, one-line `discover(query).send(...)`, auto-unregister on stop, and standalone daemon `SIGTERM` exit.

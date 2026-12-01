@@ -6,7 +6,7 @@
 .import ail.core as core
 .import ail.config as cfg
 .import std.http as http
-.export serve, connect_obj, start_obj
+.export serve, connect_obj, start_obj, fetch_card_raw
 
 a2a_inited:     .i64 0
 a2a_client_cls: .zero 8
@@ -19,6 +19,8 @@ a2a_handle_cls: .zero 8
     handler: ref      ; Agent, Flow, Tool, or Closure
     url: ref          ; advertised base URL
     tasks_pid: i64    ; actor process holding task store
+    skills: ref       ; optional list of skill strings or hashes
+    tags: ref         ; optional list of tag strings
 .ends
 
 ; ---- Task store actor (safe shared state across concurrent HTTP connection processes!) ----
@@ -84,12 +86,63 @@ no_task:
     lpush R5, "text/plain"
     mset R2, "defaultOutputModes", R5
     lnew R6
+    mov R9, srv->A2aServer.skills
+    bz.r R9, default_skill
+    typeof I0, R9
+    bne I0, 5, default_skill
+    len I1, R9
+    bz I1, default_skill
+    mov I2, 0
+sk_loop:
+    bge I2, I1, sk_done
+    mov R10, R9[I2]
+    inc I2
+    typeof I3, R10
+    beq I3, 6, sk_hash
+    call core.to_str (R10) -> (R11)
+    mnew R7
+    mset R7, "id", R11
+    mset R7, "name", R11
+    mset R7, "description", srv->A2aServer.description
+    lpush R6, R7
+    jmp sk_loop
+sk_hash:
+    mnew R7
+    mget.r R11, R10, "name", srv->A2aServer.name
+    call core.to_str (R11) -> (R11)
+    mget.r R12, R10, "id", R11
+    call core.to_str (R12) -> (R12)
+    mget.r R13, R10, "description", ""
+    call core.to_str (R13) -> (R13)
+    mset R7, "id", R12
+    mset R7, "name", R11
+    mset R7, "description", R13
+    mhas I4, R10, "tags"
+    bz I4, sk_push
+    mget.r R14, R10, "tags", null
+    bz.r R14, sk_push
+    call core.unwrap_json (R14) -> (R14)
+    mset R7, "tags", R14
+sk_push:
+    lpush R6, R7
+    jmp sk_loop
+default_skill:
     mnew R7
     mset R7, "id", srv->A2aServer.name
     mset R7, "name", srv->A2aServer.name
     mset R7, "description", srv->A2aServer.description
     lpush R6, R7
+sk_done:
     mset R2, "skills", R6
+    mov R15, srv->A2aServer.tags
+    bz.r R15, card_done
+    typeof I5, R15
+    bne I5, 5, card_done
+    len I6, R15
+    bz I6, card_done
+    call core.unwrap_json (R15) -> (R16)
+    mset R2, "tags", R16
+card_done:
     ncall "json.stringify" (R2, 2) -> (R8)
     ret R8
 .endf
@@ -208,7 +261,15 @@ chk_card:
     bnz I1, not_found
 serve_card:
     mov R2, R1->A2aServer.url
-    call build_agent_card (R1, R2) -> (R7)
+    len I2, R2
+    bnz I2, 1f
+    mget.r R8, req, "headers", null
+    bz.r R8, 1f
+    mget.r R9, R8, "host", ""
+    len I3, R9
+    bz I3, 1f
+    strcat R2, "http://", R9
+1:  call build_agent_card (R1, R2) -> (R7)
     mnew R5
     mset R5, "status", 200
     mnew R6
@@ -460,7 +521,21 @@ a2a_done:
 .endf
 
 .func handle_stop(ref self_v, ref args, ref block) -> ref
-    mget.r R3, self_v->core.AilObj.fields, "__srv_pid__", null
+    ; Best-effort auto-unregister if started with registry:
+    mget.r R5, self_v->core.AilObj.fields, "__registry_url__", null
+    bz.r R5, 0f
+    len I2, R5
+    bz I2, 0f
+    mget.r R6, self_v->core.AilObj.fields, "name", ""
+    strcat R7, R5, "/agents/", R6
+    mnew R8
+.try hs_e0
+    call http.request ("DELETE", R7, R8, "", 5000) -> (R10)
+.endtry
+    jmp 0f
+hs_e0:
+    catch R9
+0:  mget.r R3, self_v->core.AilObj.fields, "__srv_pid__", null
     bz.r R3, 1f
     call core.to_i64 (R3) -> (I0)
     bz I0, 1f
@@ -539,23 +614,36 @@ rpc_json_err:
     ret R3
 .endf
 
-.func client_card(ref self_v, ref args, ref block) -> ref
-    mget.r R3, self_v->core.AilObj.fields, "url", ""
-    mget.r R4, self_v->core.AilObj.fields, "timeout_ms", null
-    call core.to_i64 (R4) -> (I0)
-    strcat R5, R3, "/.well-known/agent.json"
+; Fetch Agent Card JSON map from base_url:
+; Tries canonical `/.well-known/agent-card.json` first, falling back to `/.well-known/agent.json` on HTTP 404.
+.func fetch_card_raw(ref base_url, i64 timeout_ms) -> ref
+    mov R2, base_url
+    ncall "text.ends_with" (R2, "/") -> (I1)
+    bz I1, 1f
+    len I2, R2
+    sub I2, I2, 1
+    substr R2, R2, 0, I2
+1:  strcat R5, R2, "/.well-known/agent-card.json"
 .try card_net_err
-    call http.get (R5, I0) -> (R6)
+    call http.get (R5, timeout_ms) -> (R6)
 .endtry
-    mget I1, R6, "status", 0
+    mget I3, R6, "status", 0
     mget.r R7, R6, "body", ""
-    blt I1, 200, card_err
-    bge I1, 300, card_err
+    bne I3, 404, chk_status
+    ; Fallback to legacy /.well-known/agent.json
+    strcat R5, R2, "/.well-known/agent.json"
+.try card_net_err
+    call http.get (R5, timeout_ms) -> (R6)
+.endtry
+    mget I3, R6, "status", 0
+    mget.r R7, R6, "body", ""
+chk_status:
+    blt I3, 200, card_err
+    bge I3, 300, card_err
 .try card_json_err
     ncall "json.parse" (R7) -> (R8)
 .endtry
-    call core.wrap_json (R8) -> (R9)
-    ret R9
+    ret R8
 card_net_err:
     catch R8
     call core.exc_message (R8) -> (R9)
@@ -568,10 +656,19 @@ card_json_err:
     call core.mk_exc ("A2AError", R9) -> (R10)
     throw R10
 card_err:
-    tostr R8, I1
+    tostr R8, I3
     strcat R9, "A2A Agent Card HTTP error ", R8, " from ", R5
     call core.mk_exc ("A2AError", R9) -> (R10)
     throw R10
+.endf
+
+.func client_card(ref self_v, ref args, ref block) -> ref
+    mget.r R3, self_v->core.AilObj.fields, "url", ""
+    mget.r R4, self_v->core.AilObj.fields, "timeout_ms", null
+    call core.to_i64 (R4) -> (I0)
+    call fetch_card_raw (R3, I0) -> (R8)
+    call core.wrap_json (R8) -> (R9)
+    ret R9
 .endf
 
 .func build_send_params(ref args) -> ref
@@ -705,6 +802,11 @@ ret_empty:
     mov R1, args[0]
     mov R2, ""
     mov I0, 120000                    ; default timeout_ms
+    ; If AilObj (e.g. A2AHandle), read its "url" field
+    bnisa R1, core.AilObj, chk_res
+    mget.r R2, R1->core.AilObj.fields, "url", ""
+    jmp chk_opts
+chk_res:
     ; If AilResource ($a2a[:name]) or AilSym (:name), resolve from env a2a.<name>
     bisa R1, core.AilResource, from_cfg
     bisa R1, core.AilSym, from_cfg
@@ -743,8 +845,34 @@ mk_client:
     ret R8
 .endf
 
+; Helper: resolve registry URL from A2ARegistryHandle, A2ARegistry, $a2a[:reg], or String
+.func resolve_reg_url(ref v) -> ref
+    bz.r v, ret_empty
+    bnisa v, core.AilObj, chk_rres
+    mget.r R1, v->core.AilObj.fields, "url", ""
+    jmp strip
+chk_rres:
+    bisa v, core.AilResource, from_rcfg
+    bisa v, core.AilSym, from_rcfg
+    call core.to_str (v) -> (R1)
+    jmp strip
+from_rcfg:
+    call core.to_str (v) -> (R2)
+    call cfg.require_binding ("a2a", R2) -> (R3)
+    mget.r R1, R3, "url", ""
+strip:
+    ncall "text.ends_with" (R1, "/") -> (I0)
+    bz I0, 1f
+    len I1, R1
+    sub I1, I1, 1
+    substr R1, R1, 0, I1
+1:  ret R1
+ret_empty:
+    ret ""
+.endf
+
 ; start_obj(args_list) -> A2AHandle AilObj
-; A2A.start(name, handler, host: "127.0.0.1", port: 0, version: "1.0.0", description: "...")
+; A2A.start(name, handler, host: "127.0.0.1", port: 0, version: "1.0.0", description: "...", skills: [...], tags: [...], registry: ...)
 .func start_obj(ref args) -> ref
     call init_classes ()
     call core.to_str (args[0]) -> (R1) ; name
@@ -753,6 +881,9 @@ mk_client:
     mov I0, 0                          ; port (0 = ephemeral free port)
     mov R4, "1.0.0"                    ; version
     mov R5, ""                         ; description
+    mov R17, null                      ; skills
+    mov R18, null                      ; tags
+    mov R19, null                      ; registry
     len I1, args
     blt I1, 3, do_start
     mov R6, args[2]
@@ -772,9 +903,18 @@ mk_client:
     mget.r R7, R6, "version", null
     call core.to_str (R7) -> (R4)
 3:  mhas I3, R6, "description"
-    bz I3, do_start
+    bz I3, 4f
     mget.r R7, R6, "description", null
     call core.to_str (R7) -> (R5)
+4:  mhas I3, R6, "skills"
+    bz I3, 5f
+    mget.r R17, R6, "skills", null
+5:  mhas I3, R6, "tags"
+    bz I3, 6f
+    mget.r R18, R6, "tags", null
+6:  mhas I3, R6, "registry"
+    bz I3, do_start
+    mget.r R19, R6, "registry", null
 
 do_start:
     spawn task_store_loop () -> (I4)
@@ -785,6 +925,8 @@ do_start:
     mov R8->A2aServer.handler, R2
     mov R8->A2aServer.url, ""
     mov R8->A2aServer.tasks_pid, I4
+    mov R8->A2aServer.skills, R17
+    mov R8->A2aServer.tags, R18
 
     closure a2a_http_handler (R8, "") -> (R9)
     call http.start (R3, I0, R9) -> (I5, I6)
@@ -802,5 +944,30 @@ do_start:
     mset R13->core.AilObj.fields, "__srv_pid__", R15
     call core.mk_int (I4) -> (R16)
     mset R13->core.AilObj.fields, "__tasks_pid__", R16
+
+    ; Auto-register with registry if provided
+    bz.r R19, ret_handle
+    call resolve_reg_url (R19) -> (R20)
+    len I7, R20
+    bz I7, ret_handle
+    mset R13->core.AilObj.fields, "__registry_url__", R20
+    mnew R21
+    mset R21, "url", R11
+    ncall "json.stringify" (R21, 0) -> (R22)
+    mnew R23
+    mset R23, "Content-Type", "application/json"
+    strcat R24, R20, "/agents"
+    call http.request ("POST", R24, R23, R22, 10000) -> (R25)
+    mget I8, R25, "status", 0
+    blt I8, 200, reg_err
+    bge I8, 300, reg_err
+    jmp ret_handle
+reg_err:
+    tostr R26, I8
+    mget.r R27, R25, "body", ""
+    strcat R28, "A2A auto-registration failed (HTTP ", R26, ") at ", R24, ": ", R27
+    call core.mk_exc ("A2AError", R28) -> (R29)
+    throw R29
+ret_handle:
     ret R13
 .endf

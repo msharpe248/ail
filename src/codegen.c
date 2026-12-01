@@ -656,6 +656,21 @@ static void emit_expr(Codegen *cg, Node *n) {
                     sb_append(cg->cur, "    call a2amod.start_obj (R3) -> (R3)\n");
                     break;
                 }
+                if (strcmp(n->u.call.name, "start_registry") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call a2areg.start_registry_obj (R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "serve_registry") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call a2areg.serve_registry_obj (R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "registry") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call a2areg.registry_obj (R3) -> (R3)\n");
+                    break;
+                }
             }
 
             /* LLM.last_route -> ail.llm.get_last_route */
@@ -1431,6 +1446,7 @@ bool codegen_module(const char *source_file, Node *program, const SemaInfo *sema
     sb_append(out_masm, ".import ail.flow as flowmod\n");
     sb_append(out_masm, ".import ail.router as routermod\n");
     sb_append(out_masm, ".import ail.a2a as a2amod\n");
+    sb_append(out_masm, ".import ail.a2a_registry as a2areg\n");
     sb_append(out_masm, ".import ail.stubs as stubs\n");
     sb_append(out_masm, ".debug_format core.debug_format\n");
 

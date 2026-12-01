@@ -74,6 +74,12 @@ pass "check examples/tui_dashboard.ail"
 $AIL check examples/router_demo.ail >/dev/null || fail "check router_demo.ail"
 pass "check examples/router_demo.ail"
 
+$AIL check examples/a2a_registry_demo.ail >/dev/null || fail "check a2a_registry_demo.ail"
+pass "check examples/a2a_registry_demo.ail"
+
+$AIL check examples/a2a_registry_server.ail >/dev/null || fail "check a2a_registry_server.ail"
+pass "check examples/a2a_registry_server.ail"
+
 if $AIL check tests/bad_unbounded_cycle.ail >/dev/null 2>&1; then
     fail "bad_unbounded_cycle.ail should have been rejected"
 else
@@ -448,6 +454,28 @@ echo "$RT_OUT" | grep -q 'smart(simple):  routed_to=fast' || fail "LLM model rou
 echo "$RT_OUT" | grep -q 'smart(complex): routed_to=reasoning' || fail "LLM model router match rule ($RT_OUT)"
 echo "$RT_OUT" | grep -q 'failover:       routed_to=backup' || fail "LLM model router failover ($RT_OUT)"
 pass "examples/router_demo.ail tiered intent router (rule/semantic/s1/fallback/A2A/stream) & LLM model router + failover"
+
+echo "=== 18. A2A Agent Registry & Dynamic Discovery (examples/a2a_registry_demo.ail) ==="
+REG_OUT=$($AIL run examples/a2a_registry_demo.ail)
+echo "$REG_OUT" | grep -q 'Registry health: status=ok agents=4' || fail "registry health ($REG_OUT)"
+echo "$REG_OUT" | grep -q "Tag 'ops':       devops-agent, security-agent" || fail "registry tag filter ($REG_OUT)"
+echo "$REG_OUT" | grep -q "Skill 'refunds': billing-agent" || fail "registry skill filter ($REG_OUT)"
+echo "$REG_OUT" | grep -q 'Search top hit:  billing-agent' || fail "registry semantic search ($REG_OUT)"
+echo "$REG_OUT" | grep -q 'Discovered peer: devops-agent @ http://127.0.0.1:' || fail "registry discover ($REG_OUT)"
+echo "$REG_OUT" | grep -q '\[DevOpsAgent\] Triaged infrastructure alert:' || fail "registry discovered live RPC ($REG_OUT)"
+echo "$REG_OUT" | grep -q '\[ShippingAgent\] Located parcel status:' || fail "registry connect by name ($REG_OUT)"
+echo "$REG_OUT" | grep -q 'After billing stop: agents=3 billing_present=false' || fail "registry auto-unregister ($REG_OUT)"
+pass "examples/a2a_registry_demo.ail local A2A registry, agent-card.json auto-fetch, search, discover & auto-unregister"
+
+$AIL run examples/a2a_registry_server.ail -- 19105 >/tmp/ail_reg_srv.log 2>&1 &
+REG_PID=$!
+sleep 0.6
+REG_HEALTH=$(curl -s http://127.0.0.1:19105/health || true)
+kill -TERM "$REG_PID" 2>/dev/null || true
+wait "$REG_PID" || fail "a2a_registry_server did not exit cleanly on SIGTERM"
+rm -f /tmp/ail_reg_srv.log
+echo "$REG_HEALTH" | grep -q '"status":"ok"' || fail "standalone registry /health ($REG_HEALTH)"
+pass "examples/a2a_registry_server.ail standalone daemon /health & graceful SIGTERM shutdown"
 
 echo ""
 echo "All $PASS tests passed!"

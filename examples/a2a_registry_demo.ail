@@ -1,0 +1,102 @@
+# examples/a2a_registry_demo.ail — Local Lightweight A2A Registry & Dynamic Agent Discovery
+#
+# Demonstrates:
+#   - Starting a local lightweight A2A registry (`A2A.start_registry`)
+#   - Auto-registering live A2A agents via `A2A.start(..., skills:, tags:, registry:)`
+#   - Canonical `/.well-known/agent-card.json` (with `agent.json` fallback) card fetching
+#   - Listing, filtering by skill/tag, semantic `reg.search(query)`, and one-line `reg.discover(query).send(...)`
+#   - Automatic unregistration when an agent stops (`handle.stop`)
+#
+# Run:
+#   ./ail run examples/a2a_registry_demo.ail
+
+reg_srv = A2A.start_registry(port: 0)
+reg = A2A.registry(reg_srv.url)
+
+billing_srv = nil
+devops_srv = nil
+shipping_srv = nil
+security_srv = nil
+
+begin
+  puts "=== Local A2A Registry started at #{reg_srv.url} ==="
+
+  # 1. Start 3 specialist A2A servers that auto-register on startup (and auto-unregister on .stop!)
+  billing_srv = A2A.start(
+    "billing-agent",
+    ->(msg) { "[BillingAgent] Processed billing inquiry: #{msg}" },
+    description: "Handles customer invoices, credit card refunds, and subscription billing",
+    skills: ["billing", "refunds", "invoices"],
+    tags: ["finance", "customer"],
+    registry: reg_srv
+  )
+
+  devops_srv = A2A.start(
+    "devops-agent",
+    ->(msg) { "[DevOpsAgent] Triaged infrastructure alert: #{msg}" },
+    description: "Debugs Kubernetes pods, Docker containers, CI pipelines, and server outages",
+    skills: ["kubernetes", "docker", "incidents"],
+    tags: ["ops", "infra"],
+    registry: reg_srv
+  )
+
+  shipping_srv = A2A.start(
+    "shipping-agent",
+    ->(msg) { "[ShippingAgent] Located parcel status: #{msg}" },
+    description: "Tracks warehouse parcels, customs clearance, and delivery couriers",
+    skills: ["tracking", "customs", "shipping"],
+    tags: ["logistics", "customer"],
+    registry: reg_srv
+  )
+
+  # 2. Manual registration via URL / handle (registry fetches /.well-known/agent-card.json automatically!)
+  security_srv = A2A.start(
+    "security-agent",
+    ->(msg) { "[SecurityAgent] Audited threat report: #{msg}" },
+    description: "Investigates phishing, credential leaks, and vulnerability reports",
+    skills: ["security", "auditing"],
+    tags: ["ops", "compliance"]
+  )
+  reg_card = reg.register(security_srv)
+  puts "Manually registered: #{reg_card["name"]} (#{reg_card["url"]})"
+
+  # 3. Health & Listing with skill/tag filters
+  h = reg.health
+  puts "Registry health: status=#{h["status"]} agents=#{h["agents"]}"
+
+  all_names = reg.list.map { |c| c["name"] }.sort
+  puts "All agents:      #{all_names.join(", ")}"
+
+  ops_names = reg.list(tag: "ops").map { |c| c["name"] }.sort
+  puts "Tag 'ops':       #{ops_names.join(", ")}"
+
+  refund_names = reg.list(skill: "refunds").map { |c| c["name"] }
+  puts "Skill 'refunds': #{refund_names.join(", ")}"
+
+  # 4. Semantic + skill search across registered Agent Cards
+  matches = reg.search("my credit card invoice needs a refund", top_k: 2)
+  top = matches[0]
+  puts "Search top hit:  #{top["card"]["name"]} (score=#{top["score"]})"
+
+  # 5. Zero-hardcoded-URL dynamic discovery & live A2A JSON-RPC call!
+  ops_peer = reg.discover("kubernetes pod crashloop in production")
+  puts "Discovered peer: #{ops_peer.card["name"]} @ #{ops_peer.url}"
+  puts "Live reply 1:    #{ops_peer.send("api-gateway pod is CrashLoopBackOff")}"
+
+  # 6. Connect directly by registered name
+  ship_peer = reg.connect("shipping-agent")
+  puts "Live reply 2:    #{ship_peer.send("Where is parcel #4401?")}"
+
+  # 7. Auto-unregister verification on handle.stop
+  billing_srv.stop
+  billing_srv = nil
+  h2 = reg.health
+  still_there = reg.get("billing-agent") != nil
+  puts "After billing stop: agents=#{h2["agents"]} billing_present=#{still_there}"
+ensure
+  billing_srv.stop if billing_srv != nil
+  devops_srv.stop if devops_srv != nil
+  shipping_srv.stop if shipping_srv != nil
+  security_srv.stop if security_srv != nil
+  reg_srv.stop
+end

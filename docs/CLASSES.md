@@ -522,21 +522,32 @@ Client for connecting programmatically to external MCP servers (`stdio` or Strea
 | `cl.read_resource(uri)` | `String` | Reads a remote MCP resource |
 | `cl.close` | `nil` | Closes transport / terminates stdio subprocess |
 
-### `A2A`, `A2AClient` & `A2AHandle`
-Client and embedded server API for Agent-to-Agent (A2A) HTTP communication (`/.well-known/agent.json` Agent Cards + JSON-RPC 2.0 `message/send`, `tasks/get`, `tasks/cancel`).
+### `A2A`, `A2AClient`, `A2AHandle`, `A2ARegistry` & `A2ARegistryHandle`
+Client, embedded server, and registry API for Agent-to-Agent (A2A) HTTP communication (`/.well-known/agent-card.json` & `/.well-known/agent.json` Agent Cards + JSON-RPC 2.0 `message/send`, `tasks/get`, `tasks/cancel` + HTTP Agent Registry).
 
 | Method | Returns | Description |
 |---|---|---|
-| `A2A.start(name, handler, host: "127.0.0.1", port: 0, version: "1.0.0", description: "")` | `A2AHandle` | Starts a non-blocking A2A HTTP server in a background process (`port: 0` picks a free port). `handler` may be an `Agent`, `Flow`, `Tool`, or `Closure`. |
-| `A2A.connect(url_or_res, timeout_ms: 120000)` | `A2AClient` | Connects to an A2A URL string or `$a2a[:name]` binding |
+| `A2A.start(name, handler, host: "127.0.0.1", port: 0, version: "1.0.0", description: "", skills: nil, tags: nil, registry: nil)` | `A2AHandle` | Starts a non-blocking A2A HTTP server in a background process (`port: 0` picks a free port). `handler` may be an `Agent`, `Flow`, `Router`, `Tool`, or `Closure`. If `registry:` is given, auto-registers on startup and auto-unregisters on `.stop`. |
+| `A2A.connect(url_or_res_or_handle, timeout_ms: 120000)` | `A2AClient` | Connects to an A2A URL string, `A2AHandle`, or `$a2a[:name]` binding |
+| `A2A.start_registry(host: "127.0.0.1", port: 0, embedder: nil)` | `A2ARegistryHandle` | Starts a lightweight local A2A Registry HTTP server in a background process (`GET /health`, `GET/POST /agents`, `GET/DELETE /agents/:name`, `POST /search`) |
+| `A2A.serve_registry(host: "127.0.0.1", port: 9100, embedder: nil)` | `nil` | Runs a blocking standalone A2A Registry daemon with graceful `SIGINT`/`SIGTERM` shutdown |
+| `A2A.registry(url_or_handle_or_res, timeout_ms: 30000)` | `A2ARegistry` | Connects to any local or remote A2A Registry HTTP server |
 | `handle.url` / `handle.port` / `handle.name` | `String` / `Int` / `String` | Bound URL, port number, and agent name |
-| `handle.stop` | `nil` | Shuts down the background A2A HTTP server and its task store |
+| `handle.stop` | `nil` | Shuts down the background A2A HTTP server (and unregisters if started with `registry:`) |
 | `cl.url` | `String` | Base URL of the connected A2A agent |
-| `cl.card` (alias `cl.fetch_card()`) | `Hash` | Fetches `GET /.well-known/agent.json` and returns parsed Agent Card (`name`, `description`, `version`, `url`, `capabilities`, `skills`); raises `A2AError` on failure |
+| `cl.card` (alias `cl.fetch_card()`) | `Hash` | Fetches `/.well-known/agent-card.json` (falling back to `/.well-known/agent.json` on 404) and returns parsed Agent Card; raises `A2AError` on failure |
 | `cl.send(text, id: ...)` | `String` | Sends JSON-RPC `message/send` and returns the agent's text reply; raises `A2AError` on connection, HTTP, RPC, or task failure |
 | `cl.send_task(text, id: ...)` | `Hash` | Sends `message/send` and returns the full A2A Task object |
 | `cl.get_task(id)` | `Hash` | Fetches task status/result via `tasks/get` |
 | `cl.cancel(id)` | `Hash` | Cancels a task via `tasks/cancel` |
+| `reg.register(handle_or_url_or_card)` | `Hash` | Registers an agent (auto-fetching its well-known Agent Card if given a URL or `A2AHandle`) |
+| `reg.unregister(name_or_handle)` | `Bool` | Removes an agent from the registry |
+| `reg.list(skill: nil, tag: nil)` | `Array[Hash]` | Lists registered Agent Cards (with optional case-insensitive skill/tag filters) |
+| `reg.get(name)` | `Hash` / `nil` | Looks up a single registered Agent Card by name |
+| `reg.search(query, top_k: 5, skill: nil, tag: nil)` | `Array[Hash]` | Semantic + skill search returning `[{"score" => Float, "card" => Hash}, ...]` |
+| `reg.connect(name)` | `A2AClient` | Connects directly to a registered agent by name |
+| `reg.discover(query, skill: nil, tag: nil, min_score: 0.0)` | `A2AClient` | Searches the registry and returns a live `A2AClient` for the best matching agent |
+| `reg.health` | `Hash` | Registry health (`{"status" => "ok", "agents" => Int}`) |
 
 ### `Router` (`router Name do ... end`)
 First-class tiered intent & agent dispatcher compiled from `router Name do ... end`.

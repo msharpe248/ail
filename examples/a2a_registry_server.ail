@@ -1,0 +1,14 @@
+# examples/a2a_registry_server.ail — Standalone local lightweight A2A Registry daemon
+#
+# Run in a terminal (default port 9100, or pass a custom port after `--`):
+#   ./ail run examples/a2a_registry_server.ail
+#   ./ail run examples/a2a_registry_server.ail -- 9200
+#
+# Then register agents from any other AIL program:
+#   A2A.start("my-agent", MyAgent, description: "...", skills: ["..."], registry: "http://127.0.0.1:9100")
+# Or inspect with curl:
+#   curl http://127.0.0.1:9100/health
+#   curl http://127.0.0.1:9100/agents
+
+port = OS.args.size > 0 && OS.args[0].to_i > 0 ? OS.args[0].to_i : 9100
+A2A.serve_registry(host: "127.0.0.1", port: port)

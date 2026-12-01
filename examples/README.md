@@ -22,6 +22,8 @@ All examples are statically checked via `make check-examples`, and all determini
 | [`tui_showcase.ail`](tui_showcase.ail) | *(none)* | **TUI Standard Library Showcase (`require "tui"`)** — chainable `TUI.style`, `hstack`/`vstack`, Unicode-safe boxes, tables, bar charts, sparklines, trees, Markdown, and agent UI cards |
 | [`tui_dashboard.ail`](tui_dashboard.ail) | *(none)* | **Interactive Full-Screen TUI App (`TUI.app`)** — keyboard-driven multi-pane agent monitor (`↑`/`↓`, `Tab`, `Space`, `r`, `q`) with alternate screen, raw mode, and clean terminal restore |
 | [`router_demo.ail`](router_demo.ail) | [`router_demo.ail.env`](router_demo.ail.env) | **First-Class Intent Router & LLM Model Router** — tiered `router` (rules → semantic embeddings → System 1 → fallback, live `$a2a` dispatch, `match_all`, `.stream`) + `driver: "router"` model routing & failover |
+| [`a2a_registry_demo.ail`](a2a_registry_demo.ail) | *(none)* | **Local A2A Registry & Dynamic Discovery** — `A2A.start_registry`, auto-registering agents via `/.well-known/agent-card.json`, skill/tag filtering, semantic `search`, and `discover(query).send(...)` |
+| [`a2a_registry_server.ail`](a2a_registry_server.ail) | *(none)* | **Standalone Local A2A Registry Daemon** — runnable local HTTP registry (`A2A.serve_registry`) with graceful `SIGTERM` shutdown |
 | [`full_spec_check.ail`](full_spec_check.ail) | *(none)* | Static verification (`./ail check examples/full_spec_check.ail`) exercising every language construct |
 
 ## Live Local Ollama Examples
