@@ -10,10 +10,10 @@ This is the complete, self-contained reference for every built-in class, value t
 2. [Universal Object Protocol](#2-universal-object-protocol)
 3. [Core Value Classes](#3-core-value-classes) — `Nil`, `Bool`, `Int`, `Float`, `Decimal`, `Duration`, `Symbol`, `String`, `Regex`, `Range`, `Closure`
 4. [Collection Classes](#4-collection-classes) — `Array`, `Hash`
-5. [User-Defined Classes & Objects](#5-user-defined-classes--objects) — `Class`, Instances
+5. [User-Defined Classes, Modules & Mixins](#5-user-defined-classes-modules--mixins) — `Class`, `Module`, `include`, Instances
 6. [Configuration & Resource Classes](#6-configuration--resource-classes) — `ResourceRegistry`, `Resource`, `ConfigErrorItem`, `Config`
-7. [System, I/O & Utility Modules](#7-system-io--utility-modules) — Global Builtins, `File`, `Files`, `Path`, `OS`, `Env`, `JSON`, `Time`, `Math`, `Random`
-8. [AI & Protocol Classes](#8-ai--protocol-classes) — `Schema`, `Tool`, `Guard`, `GuardResult`, `Budget`, `Context`, `LogView`, `Agent`, `Flow`, `DecideResult`, `DecideValue`, `Knowledge`, `MCP`, `MCPClient`, `A2A`, `A2AClient`, `A2AHandle`
+7. [System, I/O & Utility Modules](#7-system-io--utility-modules) — Global Builtins (`suspend`, ...), `File`, `Files`, `Path`, `OS`, `Env`, `JSON`, `Time`, `Math`, `Random`, `TUI`, `HTTP`, `Parallel`, `Channel`, `Memory`, `Trace`, `Eval`, `Test`
+8. [AI & Protocol Classes](#8-ai--protocol-classes) — `Schema`, `Tool`, `Guard`, `GuardResult`, `Budget`, `Context`, `LogView`, `Agent`, `Flow`, `DecideResult`, `DecideValue`, `Knowledge`, `MCP`, `MCPClient`, `A2A`, `A2AClient`, `A2AHandle`, `A2ARegistry`, `Router`, `LLM`
 9. [Exception Classes](#9-exception-classes)
 
 ---
@@ -234,7 +234,7 @@ Mutable, insertion-ordered key-value map (`{ a: 1, "b" => 2 }`). Symbol keys and
 
 ---
 
-## 5. User-Defined Classes & Objects
+## 5. User-Defined Classes, Modules & Mixins
 
 Define custom classes with `class Name < Parent` (single inheritance), instance variables (`@field`), constructor `initialize`, and `self`:
 
@@ -260,6 +260,29 @@ c.inc(5).value   # => 15
 
 - **Class methods:** `MyClass.new(args...)` (allocates instance and runs `initialize` if defined), `MyClass.name` → `String`.
 - **Instance fields:** Accessed via `@ivar` inside methods, `obj[key]` / `obj[key] = val`, or dot-access if a field exists on the object.
+
+### `Module` & `include` Mixins
+Reusable method namespaces declared with `module Name ... end`:
+
+```ruby
+module Auditable
+  def audit_tag
+    "[AUDIT:#{@name}]"
+  end
+end
+
+class Worker
+  include Auditable
+  def initialize(name); @name = name; end
+end
+
+Worker.new("etl").audit_tag   # => "[AUDIT:etl]"
+Auditable.audit_tag           # direct module method call also supported
+```
+
+- `include Mod` inside a `class` mixes all of `Mod`'s methods into the class (existing class methods take precedence).
+- `include Mod` at top-level binds all of `Mod`'s methods into the enclosing scope.
+- `Mod.method_name(args...)` invokes module methods directly as utility/namespace functions.
 
 ---
 
@@ -316,6 +339,7 @@ Low-level configuration helper module (prefer `$kind[:name]` for normal lookups)
 | `budget(timeout:, cost:, tokens:, turns:)` | `Budget` | Constructs a budget specification for `within budget(...) do ... end` |
 | `read_only(path)` / `read_write(path)` | `Hash` | Filesystem capability grant descriptors for `capabilities fs: ...` |
 | `allow` / `reject(reason)` / `redact(val)` / `escalate(reason)` | `GuardResult` | Verdicts returned from `guard` hooks |
+| `suspend(reason, payload = nil)` | — | Pauses execution inside a `flow` node and checkpoints state for later `Flow.resume(...)` |
 
 ### `File` & `Files`
 All file operations automatically respect `capabilities fs:` restrictions when executed inside sandboxed tools (raising `PermissionError` if disallowed).
@@ -493,7 +517,7 @@ Append-only, lossless conversation and event log with composable non-destructive
 | `.each`, `.map`, `.select` | `LogView` / `Array` | Standard internal iterators over the projected events |
 
 ### `Agent`
-Created with `agent Name do ... end`. Runs an autonomous multi-turn loop over a configured `$llm[:...]`, local `Tool`s, external `$mcp[:...]` servers, `$skills[:...]` / inline `skill`s (with progressive disclosure via built-in `load_skill`), `Guard`s, `Context` views, token/turn `limits`, and optional structured `returns Schema`.
+Created with `agent Name do ... end`. Runs an autonomous multi-turn loop over a configured `$llm[:...]`, local `Tool`s, external `$mcp[:...]` servers, `$skills[:...]` / inline `skill`s (with progressive disclosure via built-in `load_skill`), `Guard`s, `Context` views, optional episodic `memory`, token/turn `limits`, and optional structured `returns Schema`.
 
 | Method | Returns | Description |
 |---|---|---|
@@ -502,6 +526,8 @@ Created with `agent Name do ... end`. Runs an autonomous multi-turn loop over a 
 
 **Supported `opts` keyword arguments:**
 - `context: ctx` — `Context` instance (creates a fresh one if omitted)
+- `memory: mem` — `Memory` instance (overrides/augments any `memory` clause declared on the `agent` for automatic recall & saving)
+- `images: [path_or_url, ...]` — multimodal image inputs attached to the user message (local `.png`/`.jpg`/`.webp`/`.gif` files are automatically base64-encoded to `data:<mime>;base64,...`; `http(s)://` and `data:` URLs are passed through)
 - `on_token: ->(tok) { ... }` — token callback (automatically wired when a block is passed to `.stream`)
 - `on_turn: ->(turn_num) { ... }` — called at the start of each LLM turn
 - `on_tool_call: ->(name, args_hash) { ... }` — called right before executing a tool call
@@ -510,11 +536,12 @@ Created with `agent Name do ... end`. Runs an autonomous multi-turn loop over a 
 - `timeout_ms: n` / `temperature: f` — per-call overrides forwarded to the LLM driver
 
 ### `Flow`
-Created with `flow Name ... end`. Statically verified at compile time for node existence, reachability, and bounded cycles (`max: N`).
+Created with `flow Name ... end`. Statically verified at compile time for node existence, reachability, and bounded cycles (`max: N`). Supports durable human-in-the-loop pause/resume via `suspend(reason, payload?)`.
 
 | Method | Returns | Description |
 |---|---|---|
-| `MyFlow.run(initial_state, context: ctx?)` | `Any` | Executes graph from `start`, evaluating `node`, `decide`, and conditional `edge` (`when:`/`unless:`/`max:`) transitions until a terminal node completes |
+| `MyFlow.run(initial_state, context: ctx?, run_id: str?, store: path_or_db?)` | `Any` / Suspended `Hash` | Executes graph from `start`, evaluating `node`, `decide`, and conditional `edge` (`when:`/`unless:`/`max:`) transitions until a terminal node completes. If any node calls `suspend(reason, payload)`, checkpoints state to memory (and `store:` JSONL path or `$db[:...]`, if provided) and returns `{ "status" => :suspended, "run_id", "node", "reason", "payload", "state" }`. |
+| `MyFlow.resume(run_id, resume_input = nil, context: ctx?, store: path_or_db?)` | `Any` / Suspended `Hash` | Restores a suspended checkpoint (even in a new OS process when `store:` is a JSONL file path or `$db[:...]`), injects `state[:resume_input] = resume_input`, and continues execution from the suspended node. |
 
 ### `DecideResult` & `DecideValue`
 Returned by System 1 `decide using: $s1[:router], on: input do ... end`.
@@ -598,7 +625,7 @@ First-class tiered intent & agent dispatcher compiled from `router Name do ... e
 | `.stream(msg, opts?) { \|tok\| ... }` | `Any` | Matches and streams through target `Agent`/`Router` (or runs and yields result for non-streaming targets) |
 
 ### `LLM` (Model Router Observability)
-When an `$llm[:name]` binding uses `"driver": "router"` in `.ail.env` (routing dynamically by `has_tools`, `chars_gt`, `turns_gt`, or regex `match` with ordered automatic `fallback` on `LLMError`), agents work with zero code changes:
+When an `$llm[:name]` binding uses `"driver": "router"` in `.ail.env` (routing dynamically by `has_images`, `has_tools`, `chars_gt`, `turns_gt`, or regex `match` with ordered automatic `fallback` on `LLMError`), agents work with zero code changes:
 
 | Method | Returns | Description |
 |---|---|---|

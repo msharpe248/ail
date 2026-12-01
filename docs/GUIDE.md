@@ -1,47 +1,52 @@
 # The AIL Programming Guide
 
-**AIL** (*AI Language*) is a general-purpose, Ruby-inspired programming language compiled to **MLWSVM 0.30.0** bytecode/assembly. It treats inference-side AI building blocks—schemas, sandboxed tools, coded guardrails, scoped budgets, append-only multi-view contexts, System 1 decisions, agents, MCP servers & clients, Agent Skills, stateful flows, RAG vector knowledge, and A2A services—as first-class language constructs.
+**AIL** (*AI Language*) is a general-purpose, Ruby-inspired programming language compiled to **MLWSVM 0.30.1** bytecode/assembly. It treats inference-side AI building blocks—schemas, sandboxed tools, coded guardrails, scoped budgets, append-only multi-view contexts, long-term episodic memory, multimodal inputs, System 1 decisions, tiered routers & model routing, agents, MCP servers & clients, Agent Skills, durable stateful flows with human-in-the-loop pause/resume, RAG vector knowledge, A2A services & registries, structured tracing/replay, eval suites, and composable TUIs—as first-class language constructs.
 
-This guide walks through AIL from your first script to multi-file agent harnesses and standalone bundled executables.
+This guide walks through AIL from your first script to multi-file agent harnesses, evals, and standalone bundled executables.
 
 ---
 
 ## Table of Contents
 
 1. [Getting Started & CLI](#1-getting-started--cli)
-2. [Core Language (Ruby-Inspired General Purpose)](#2-core-language-ruby-inspired-general-purpose)
-3. [Unified Configuration Bindings (`.ail.env`)](#3-unified-configuration-bindings-ailenv)
+2. [Core Language (Ruby-Inspired General Purpose & Mixins)](#2-core-language-ruby-inspired-general-purpose--mixins)
+3. [Typed Resource Registries (`$llm`, `$db`, ...) & `expect config`](#3-typed-resource-registries-llm-db--expect-config)
 4. [Schemas & Validation (`schema`)](#4-schemas--validation-schema)
 5. [Tools & VM-Enforced Sandboxing (`tool`, `capabilities`)](#5-tools--vm-enforced-sandboxing-tool-capabilities)
 6. [Coded Guardrails (`guard`)](#6-coded-guardrails-guard)
-7. [Append-Only Multi-View `Context` & Memory DBs](#7-append-only-multi-view-context--memory-dbs)
+7. [Append-Only Multi-View `Context` & Episodic `Memory`](#7-append-only-multi-view-context--episodic-memory)
 8. [Scoped Budgets & Retries (`within`, `retry_up_to`)](#8-scoped-budgets--retries-within-retry_up_to)
-9. [Agents, Tool Calling & Live Token Streaming (`agent`)](#9-agents-tool-calling--live-token-streaming-agent)
+9. [Agents, Tool Calling, Multimodal `images:` & Streaming (`agent`)](#9-agents-tool-calling-multimodal-images--streaming-agent)
 10. [MCP Servers & MCP Clients (`mcp_server`, `MCP.connect`)](#10-mcp-servers--mcp-clients-mcp_server-mcpconnect)
 11. [Agent Skills (`skill` & `SKILL.md` Progressive Disclosure)](#11-agent-skills-skill--skillmd-progressive-disclosure)
-12. [System 1 Decisions (`decide`)](#12-system-1-decisions-decide)
-13. [Stateful Graphs (`flow`) & Inline Chaining (`-->`, `|`, `&`)](#13-stateful-graphs-flow--inline-chaining----)
+12. [System 1 Decisions (`decide`) & Tiered Routers (`router`)](#12-system-1-decisions-decide--tiered-routers-router)
+13. [Stateful & Durable Graphs (`flow`, `suspend`, `Flow.resume`)](#13-stateful--durable-graphs-flow-suspend-flowresume)
 14. [Pluggable RAG & Vector Search (`Knowledge`)](#14-pluggable-rag--vector-search-knowledge)
-15. [A2A Agent Servers (`a2a_agent`)](#15-a2a-agent-servers-a2a_agent)
-16. [Multi-File Projects (`require`), REPL, Debugging & Bundling](#16-multi-file-projects-require-repl-debugging--bundling)
+15. [A2A Agent Servers, SSE Streaming & Registries (`a2a_agent`, `A2A`)](#15-a2a-agent-servers-sse-streaming--registries-a2a_agent-a2a)
+16. [HTTP, Concurrency (`Parallel`, `Channel`) & TUI Apps (`require "tui"`)](#16-http-concurrency-parallel-channel--tui-apps-require-tui)
+17. [Tracing, `--record`/`--replay`, Evals (`ail eval`) & Testing (`ail test`)](#17-tracing---record--replay-evals-ail-eval--testing-ail-test)
+18. [Multi-File Projects (`require`), REPL, Debugging & Bundling](#18-multi-file-projects-require-repl-debugging--bundling)
 
 ---
 
 ## 1. Getting Started & CLI
 
-Build the C11 compiler (zero external dependencies) and verify MLWSVM 0.30.0 is available:
+Build the C11 compiler (zero external dependencies) and verify MLWSVM 0.30.1+ is available:
 
 ```sh
 make
 ./ail version          # ail 0.5.0
 ```
 
-The `ail` CLI provides seven subcommands:
+The `ail` CLI provides ten subcommands:
 
 | Command | Purpose |
 |---|---|
-| `ail check <file.ail>` | Lex, parse, generate JSON Schemas, verify `flow` graphs & `require`s without running |
-| `ail run <file.ail> [--env FILE] [-- <args>]` | Compile to `.masm` and execute on `mlwsvm` |
+| `ail check <file.ail>` | Lex, parse, generate JSON Schemas, verify `flow` graphs, `router` declarations & `require`s without running |
+| `ail run <file.ail> [--env FILE] [--record FILE \| --replay FILE] [-- <args>]` | Compile and execute on `mlwsvm` (optionally recording or replaying traces/LLM cassettes) |
+| `ail trace <trace.jsonl>` | Inspect recorded trace spans and LLM calls in the interactive TUI waterfall viewer |
+| `ail eval <file.ail> [--env FILE]` | Execute `Eval.define` benchmark suites with TUI scorecards & A/B model comparison |
+| `ail test [files_or_dirs...]` | Auto-discover and run `*_test.ail` native unit test suites |
 | `ail build <file.ail> [-o out.masm]` | Emit readable MLWSVM assembly (`.masm`) with `.loc` source mappings |
 | `ail debug <file.ail> [--env FILE]` | Launch `mlwsvm debug` with source lines and `.debug_format` value formatting |
 | `ail repl [--env FILE]` | Start an interactive AIL REPL |
@@ -50,18 +55,26 @@ The `ail` CLI provides seven subcommands:
 
 ---
 
-## 2. Core Language (Ruby-Inspired General Purpose)
+## 2. Core Language (Ruby-Inspired General Purpose & Mixins)
 
-AIL adopts Ruby's clean, expression-oriented syntax and object model:
+AIL adopts Ruby's clean, expression-oriented syntax, object model, and reusable `module`/`include` mixins:
 
 ```ruby
+module Auditable
+  def audit_tag
+    "[AUDIT:#{@prefix}]"
+  end
+end
+
 class Greeter
+  include Auditable
+
   def initialize(prefix)
     @prefix = prefix
   end
 
   def greet(name)
-    "#{@prefix}, #{name}!"
+    "#{audit_tag} #{@prefix}, #{name}!"
   end
 end
 
@@ -236,7 +249,7 @@ Guard hooks can run arbitrary Ruby logic, linear-time regexes, or even a fast Sy
 
 ---
 
-## 7. Append-Only Multi-View `Context` & Memory DBs
+## 7. Append-Only Multi-View `Context` & Episodic `Memory`
 
 `Context` is an **append-only event log**—events are never destructively stripped. Instead, you project named **views** over the underlying log while `:audit` always preserves the full lossless history:
 
@@ -261,6 +274,18 @@ branch = ctx.fork                 # independent in-memory branch
 ctx.rewind(snap)                  # rewind to earlier checkpoint
 ```
 
+### Long-Term Episodic `Memory`
+For cross-session fact recall, use `Memory.new` (with semantic `vec.cosine` recall and optional JSONL persistence) and attach it directly to an `agent`:
+
+```ruby
+mem = Memory.new(embedder: $embedder[:docs], path: "./data/user_mem.jsonl")
+mem.remember("User prefers dark mode and concise answers.")
+
+hits = mem.recall("What theme does the user like?", top_k: 3)
+```
+
+When declared inside an `agent` (`memory mem`) or passed via `Agent.run(prompt, memory: mem)`, AIL automatically recalls top relevant memories into the system prompt and persists exchanges back to the store.
+
 ---
 
 ## 8. Scoped Budgets & Retries (`within`, `retry_up_to`)
@@ -279,14 +304,15 @@ end
 
 ---
 
-## 9. Agents, Tool Calling & Live Token Streaming (`agent`)
+## 9. Agents, Tool Calling, Multimodal `images:` & Streaming (`agent`)
 
-An `agent` wires together a logical `model`, `system` prompt, local `tools`, external `mcp` servers, `skills`, `guards`, `context_view`, `capabilities`, `limits`, and optional structured `returns Schema`:
+An `agent` wires together a logical `model`, `system` prompt, local `tools`, external `mcp` servers, `skills`, `guards`, `context_view`, optional episodic `memory`, `capabilities`, `limits`, and optional structured `returns Schema`:
 
 ```ruby
 agent LocalAssistant do
   model        $llm[:local]
   context_view :llm_compact
+  memory       user_mem
   tools        [multiply]
   mcp          [{ $mcp[:repo_tools] => { only: [:word_count] } }]
   skills       [$skills[:local]]
@@ -301,7 +327,10 @@ end
 # Standard synchronous run
 reply = LocalAssistant.run("Compute 37 * 43", context: ctx)
 
-# Live token-by-token streaming (MLWSVM v0.30.0 std.http.open / read_chunk)
+# Multimodal vision input (local files are automatically base64-encoded to data URLs)
+desc = LocalAssistant.run("Describe the error in this screenshot", images: ["./screenshot.png"])
+
+# Live token-by-token streaming (MLWSVM std.http.open / read_chunk)
 full = LocalAssistant.stream("Summarize AIL in one sentence.") do |tok|
   print tok
 end
@@ -367,7 +396,7 @@ At startup, only each skill's lightweight `name` and `description` are added to 
 
 ---
 
-## 12. System 1 Decisions (`decide`)
+## 12. System 1 Decisions (`decide`) & Tiered Routers (`router`)
 
 `decide` provides fast, schema-constrained discriminative inference (Jev-style `choice`, `score`, `prob`) returning typed values with calibrated `.confidence`:
 
@@ -385,9 +414,31 @@ else
 end
 ```
 
+### First-Class Intent / Agent Routers (`router`)
+A `router` dispatches incoming requests across `Agent`s, `Flow`s, `Tool`s, lambdas, nested `Router`s, or live remote `$a2a[:...]` agents using tiered resolution (deterministic `when:` rules → `semantic` embeddings → System 1 `using` → `fallback`):
+
+```ruby
+router FrontDoor do
+  semantic   $embedder[:docs]
+  using      $s1[:router]
+  confidence 0.75
+
+  route :billing, BillingAgent, when: /invoice|refund/i, description: "Billing & refunds"
+  route :code,    CodeAgent,    description: "Debugging & architecture questions"
+  route :remote,  $a2a[:specialist], description: "External A2A specialist"
+  fallback        GeneralAgent
+end
+
+reply = FrontDoor.run("I was charged twice on my invoice")
+info  = FrontDoor.match("Explain why this regex fails")   # => {"route"=>:code, "via"=>:semantic, ...}
+```
+
+### LLM Model Router (`"driver": "router"`)
+You can also route LLM calls transparently inside `.ail.env` (by `has_images`, `has_tools`, `chars_gt`, `turns_gt`, or regex `match`, with automatic failover on `LLMError`), and inspect which model handled the call via `LLM.last_route`.
+
 ---
 
-## 13. Stateful Graphs (`flow`) & Inline Chaining (`-->`, `|`, `&`)
+## 13. Stateful & Durable Graphs (`flow`, `suspend`, `Flow.resume`)
 
 ### Inline Composable Operators
 * `a --> b`: sequential pipeline
@@ -419,11 +470,37 @@ flow SupportFlow
 end
 ```
 
+### Durable Pause / Resume & Human-in-the-Loop (`suspend` / `Flow.resume`)
+Any `flow` node can pause mid-flight by calling `suspend(reason, payload?)`, persisting the graph checkpoint to a JSONL file or `$db[:...]`, and resume later—even in a completely separate OS process:
+
+```ruby
+flow ExpenseFlow
+  start :review
+  node :review do |s|
+    if s[:resume_input].nil?
+      suspend("manager_approval", { amount: s[:amount] })
+    end
+    s[:approved] = s[:resume_input][:approved]
+    s
+  end
+  edge :review --> :payout
+  node :payout do |s|
+    s[:approved] ? "paid:#{s[:amount]}" : "rejected"
+  end
+end
+
+# Process 1: pauses and writes durable checkpoint
+paused = ExpenseFlow.run({ amount: 2500 }, run_id: "exp-99", store: "./runs.jsonl")
+
+# Process 2 (hours later): resumes from checkpoint
+result = ExpenseFlow.resume("exp-99", { approved: true }, store: "./runs.jsonl")
+```
+
 ---
 
 ## 14. Pluggable RAG & Vector Search (`Knowledge`)
 
-`Knowledge` binds to a named `vector_db` and `embedder`, storing vectors in a single flat `N × dim` `f32` matrix accelerated by MLWSVM 0.30.0's `vec.normalize_into` and `vec.top_k` batch natives:
+`Knowledge` binds to a named `vector_db` and `embedder`, storing vectors in a single flat `N × dim` `f32` matrix accelerated by MLWSVM's `vec.normalize_into` and `vec.top_k` batch natives:
 
 ```ruby
 kb = Knowledge.new(vector_db: $vector_db[:kb])
@@ -436,9 +513,9 @@ ctx.attach(:knowledge, hits)
 
 ---
 
-## 15. A2A Agent Servers (`a2a_agent`)
+## 15. A2A Agent Servers, SSE Streaming & Registries (`a2a_agent`, `A2A`)
 
-Wrap any `Agent`, `Flow`, `Tool`, or lambda as a live Agent-to-Agent (A2A) HTTP server:
+Wrap any `Agent`, `Flow`, `Router`, `Tool`, or lambda as a live Agent-to-Agent (A2A) HTTP server:
 
 ```ruby
 a2a_agent "support-router", version: "0.5.0" do
@@ -448,17 +525,88 @@ end
 ```
 
 Running `./ail run a2a_support.ail --env flow_rag.ail.env -- --http 127.0.0.1:9000` automatically serves:
-* `GET /.well-known/agent.json` (auto-generated A2A Agent Card)
+* `GET /.well-known/agent-card.json` and `GET /.well-known/agent.json` (auto-generated A2A Agent Card advertising `"streaming": true`)
 * `GET /health`
-* `POST /` (JSON-RPC 2.0: `message/send`, `tasks/send`, `tasks/get`, `tasks/cancel`)
+* `POST /` (JSON-RPC 2.0: `message/send`, `message/stream` / `tasks/sendSubscribe` SSE streaming, `tasks/send`, `tasks/get`, `tasks/cancel`)
 * Graceful `SIGINT`/`SIGTERM` shutdown and `SIGHUP` `.ail.env` reload.
+
+### Dynamic Discovery with Local or Remote A2A Registries
+Start a lightweight in-process or standalone A2A Registry and discover agents dynamically by skill, tag, or semantic query:
+
+```ruby
+reg_srv = A2A.start_registry(port: 0)
+reg     = A2A.registry(reg_srv)
+
+billing = A2A.start("billing-bot", BillingAgent, skills: ["refunds"], registry: reg_srv)
+client  = reg.discover("process a customer refund")
+
+# Stream tokens live over A2A SSE (`message/stream`)
+reply = client.stream("Refund invoice #42") { |tok| print tok }
+```
 
 ---
 
-## 16. Multi-File Projects (`require`), REPL, Debugging & Bundling
+## 16. HTTP, Concurrency (`Parallel`, `Channel`) & TUI Apps (`require "tui"`)
+
+### First-Class `HTTP` Client & Embedded Server
+```ruby
+srv = HTTP.start("127.0.0.1", 0) do |req|
+  { status: 200, body: JSON.stringify({ ok: true, path: req["path"] }) }
+end
+res = HTTP.get("#{srv.url}/ping")
+srv.stop
+```
+
+### Bounded Actor Concurrency (`Parallel` & `Channel`)
+```ruby
+squares = Parallel.map([1, 2, 3, 4], concurrency: 4) { |n| n * n }
+
+ch = Channel.new
+ch.send("job-1")
+puts ch.receive   # => "job-1"
+```
+
+### Composable Terminal UIs (`require "tui"`)
+Load the standard TUI library via bare `require "tui"` for chainable styling, Unicode-safe boxes, `hstack`/`vstack`, tables, charts, Markdown, interactive prompts, and full-screen keyboard apps (`TUI.app`). See the complete [TUI Library Guide](TUI.md).
+
+---
+
+## 17. Tracing, `--record`/`--replay`, Evals (`ail eval`) & Testing (`ail test`)
+
+### Structured Tracing & Offline Replay
+Wrap custom stages in `Trace.span("name", attrs) { ... }`. Every LLM call is automatically traced and recorded when running with `--record`:
+
+```sh
+./ail run --record run.jsonl my_app.ail --env app.ail.env
+./ail run --replay run.jsonl my_app.ail --env app.ail.env   # offline deterministic replay!
+./ail trace run.jsonl                                        # interactive TUI trace viewer
+```
+
+### First-Class AI Evals (`require "eval"` + `ail eval`)
+Define concurrent benchmark suites with deterministic graders, System-1 LLM judges, TUI scorecards, and A/B comparisons:
+
+```ruby
+require "eval"
+
+suite = Eval.define("support", target: SupportAgent, threshold: 0.9, concurrency: 4) do |e|
+  e.add_case(input: "Refund #101", expected: "refund")
+  e.grader("mentions_refund") { |out, exp| out.downcase.include?(exp) ? 1.0 : 0.0 }
+end
+
+res = suite.run
+```
+
+Run with `./ail eval examples/eval_demo.ail --env examples/eval_demo.ail.env`.
+
+### Native Unit Testing (`require "test"` + `ail test`)
+Write `*_test.ail` files using `test`, `assert`, `assert_eq`, `assert_neq`, `assert_include`, `assert_match`, and `assert_raises`, and run all suites automatically with `./ail test`.
+
+---
+
+## 18. Multi-File Projects (`require`), REPL, Debugging & Bundling
 
 ### Splitting Code Across Files
-Use `require` (or `require_relative`) with paths relative to the current file (`.ail` extension is optional). Diamond imports are deduplicated and circular requires are caught at compile time:
+Use `require` (or `require_relative`) with paths relative to the current file (`.ail` extension is optional), or bare stdlib names (`require "tui"`, `require "eval"`, `require "test"`). Diamond imports are deduplicated and circular requires are caught at compile time:
 
 ```ruby
 require "./schemas"

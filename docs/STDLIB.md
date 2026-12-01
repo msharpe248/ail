@@ -112,6 +112,7 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 * `read_only(path)`, `read_write(path)` — capability descriptor constructors for `capabilities fs: ...`.
 * `budget(timeout: ..., cost: ..., tokens: ..., turns: ...)` — creates an `AilBudget` for `within`.
 * `allow`, `reject(reason)`, `redact(new_value)`, `escalate(reason)` — guardrail verdict constructors.
+* `suspend(reason, payload = nil)` — pauses a `flow` node and checkpoints state for later `Flow.resume(...)`.
 
 ### `File`, `Files` & `Path`
 * `File.read(path)` → `String`
@@ -154,6 +155,31 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 * `Math.sqrt(x)`, `Math.pow(a, b)`, `Math.min(a, b)`, `Math.max(a, b)`
 * `Random.int(lo, hi)` (uniform inclusive), `Random.float` (`[0, 1)`), `Random.seed(n)`
 
+### `HTTP` & `HTTPHandle`
+* `HTTP.get(url, headers: {}, timeout_ms: 30000)` → `Hash{"status", "headers", "body"}`
+* `HTTP.post(url, body = "", headers: {}, timeout_ms: 30000)` → `Hash` (auto-JSON-encodes `Hash`/`Array` bodies)
+* `HTTP.request(method, url, body: "", headers: {}, timeout_ms: 30000)` → `Hash`
+* `HTTP.start(host, port, handler?) { |req| ... }` → `HTTPHandle` (`.url`, `.port`, `.stop`)
+
+### `Parallel` & `Channel`
+* `Parallel.map(items, concurrency: 8) { |x| ... }` → ordered `Array` of results via a bounded actor worker pool
+* `Parallel.all([fn1, fn2, ...], concurrency: 8)` → ordered `Array` of results
+* `Channel.new` → FIFO actor-safe channel (`.send(val)`, `.receive(timeout_ms = -1)`, `.try_receive`, `.close`, `.closed?`, `.size`)
+
+### `Memory`
+* `Memory.new(embedder: nil, path: nil, db: nil, auto_save: true)` → semantic episodic memory (`vec.cosine`) with optional JSONL persistence
+* `mem.remember(fact, meta = nil)`, `mem.recall(query, top_k: 5)`, `mem.all`, `mem.size`, `mem.clear`
+
+### `Trace`
+* `Trace.span(name, attrs = nil) { ... }` → records a timed hierarchical span
+* `Trace.spans` → `Array[Hash]`; `Trace.record(path)`, `Trace.replay(path)`, `Trace.clear`
+* CLI integration: `ail run --record f.jsonl`, `ail run --replay f.jsonl`, `ail trace f.jsonl`
+
+### Standard AIL Libraries (`lib/` — loaded via bare `require`)
+* `require "tui"` — composable Terminal UI library (`TUI.style`, `box`, `hstack`, `vstack`, `table`, `bar_chart`, `sparkline`, `tree`, `markdown`, `select`, `multi_select`, `confirm`, `TUI.app`; see [TUI Guide](TUI.md))
+* `require "eval"` — AI eval suites (`Eval.define`, `add_case`/`example`, `dataset`, `grader`, `llm_judge`, concurrent `suite.run`, `Eval.compare`; run via `ail eval`)
+* `require "test"` — native unit testing (`test`, `assert`, `assert_eq`, `assert_neq`, `assert_include`, `assert_match`, `assert_raises`, `Test.summary`; run via `ail test`)
+
 ---
 
 ## 4. AI Runtime Objects
@@ -181,15 +207,22 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 * **`LogView` methods:** `.drop(:kind)`, `.limit_tokens(n)`, `.compact_before(-n, using: :model)`, `.size`, `.length`, `.to_a`, `.each`, `.map`, `.select`.
 
 ### `Agent`
-* `MyAgent.run(input, context: ctx, on_token: fn, on_turn: fn, on_tool_call: fn, on_tool_result: fn, on_guard: fn)` — runs full guarded tool/MCP/skill loop.
-* `MyAgent.stream(input, context: ctx, on_tool_call: fn, on_tool_result: fn, ...) { |tok| ... }` — streams tokens live via MLWSVM 0.30.0 `std.http.open`/`read_chunk` while firing real-time tool/turn lifecycle hooks:
+* `MyAgent.run(input, context: ctx, memory: mem, images: [path_or_url, ...], on_token: fn, on_turn: fn, on_tool_call: fn, on_tool_result: fn, on_guard: fn)` — runs full guarded tool/MCP/skill loop (local image files are auto-base64-encoded for vision models; `memory` auto-recalls and auto-saves).
+* `MyAgent.stream(input, context: ctx, memory: mem, images: [...], on_tool_call: fn, on_tool_result: fn, ...) { |tok| ... }` — streams tokens live via MLWSVM `std.http.open`/`read_chunk` while firing real-time tool/turn lifecycle hooks:
   - `on_turn: ->(turn_num) { ... }`
   - `on_tool_call: ->(name, args_hash) { ... }`
   - `on_tool_result: ->(name, result_str, ok_bool) { ... }`
   - `on_guard: ->(phase, verdict, detail) { ... }`
 
 ### `Flow`
-* `MyFlow.run(initial_state, context: ctx?)` — executes stateful graph from `start` node until a terminal node is reached.
+* `MyFlow.run(initial_state, context: ctx?, run_id: str?, store: path_or_db?)` — executes stateful graph from `start` until terminal node or `suspend(reason, payload?)` checkpoint.
+* `MyFlow.resume(run_id, resume_input = nil, context: ctx?, store: path_or_db?)` — restores a suspended run (including across processes when backed by a JSONL `store:` path or `$db[:...]`) with `state[:resume_input] = resume_input`.
+
+### `Router` (`router Name do ... end`) & `LLM`
+* `MyRouter.match(msg)` → `{"route", "target", "confidence", "via", "scores"}`
+* `MyRouter.match_all(msg, top_k: nil, min_score: 0.0)` → ranked `Array[Hash]`
+* `MyRouter.run(msg, opts?)` / `MyRouter.call(msg, opts?)` / `MyRouter.stream(msg, opts?) { |tok| ... }` — dispatches across tiered `when:` rules → `semantic` embeddings → System 1 `using` → `fallback` (targets: `Agent`, `Flow`, `Tool`, `Closure`, nested `Router`, `$a2a[:name]`).
+* `LLM.last_route` → `String` / `nil` (binding name selected by `"driver": "router"` on the most recent LLM call).
 
 ### `AilDecideVal` (fields on `decide` results)
 * Compares transparently with `==`, `!=`, `<`, `<=`, `>`, `>=` and formats via `.to_s` using its underlying value.
@@ -205,12 +238,16 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 * `cl = MCP.connect($mcp[:binding])` — connects via `stdio` or Streamable HTTP.
 * `cl.list_tools` → `Array[Hash]`, `cl.call_tool(:name, args_hash)` → `String`, `cl.read_resource(uri)` → `String`, `cl.close`.
 
-### `A2A` Client & Embedded Server
-* `srv = A2A.start(name, handler, host: "127.0.0.1", port: 0, version: "1.0.0", description: "...")` — starts a non-blocking A2A HTTP server in a background MLWSVM process (`port: 0` picks a free ephemeral port). Returns handle with `.url`, `.port`, `.name`, `.stop`.
-* `cl = A2A.connect(url_or_binding, timeout_ms: 120000)` — connects to an A2A agent URL or `$a2a[:name]` binding.
-* `cl.card` (alias `cl.fetch_card()`) → fetches `GET /.well-known/agent.json` and returns the parsed Agent Card `Hash` (raises `A2AError` on connection, HTTP, or JSON failure).
-* `cl.send(text, id: ...)` → sends JSON-RPC 2.0 `message/send` and returns the agent's reply `String` (raises `A2AError` on connection, HTTP, RPC, or task failure).
+### `A2A` Client, Embedded Server & Registry
+* `srv = A2A.start(name, handler, host: "127.0.0.1", port: 0, version: "1.0.0", description: "...", skills: nil, tags: nil, registry: nil)` — starts a non-blocking A2A HTTP server in a background MLWSVM process (`port: 0` picks a free ephemeral port; auto-registers & auto-unregisters if `registry:` is supplied). Returns handle with `.url`, `.port`, `.name`, `.stop`.
+* `cl = A2A.connect(url_or_binding_or_handle, timeout_ms: 120000)` — connects to an A2A agent URL, `A2AHandle`, or `$a2a[:name]` binding.
+* `cl.card` (alias `cl.fetch_card()`) → fetches `GET /.well-known/agent-card.json` (falling back to `/.well-known/agent.json`) and returns the parsed Agent Card `Hash` (raises `A2AError` on failure).
+* `cl.send(text, id: ...)` → sends JSON-RPC 2.0 `message/send` and returns the agent's reply `String` (raises `A2AError` on failure).
+* `cl.stream(text, id: ...) { |tok| ... }` → sends JSON-RPC 2.0 `message/stream` (SSE), yields live tokens to the block, and returns the concatenated reply `String`.
 * `cl.send_task(text, id: ...)`, `cl.get_task(id)`, `cl.cancel(id)` → return full A2A Task `Hash`.
+* `A2A.start_registry(host: "127.0.0.1", port: 0, embedder: nil)` → starts a lightweight local A2A Registry HTTP server in a background process (`A2ARegistryHandle`).
+* `A2A.serve_registry(host: "127.0.0.1", port: 9100, embedder: nil)` → runs a blocking standalone A2A Registry daemon with `SIGINT`/`SIGTERM` shutdown.
+* `reg = A2A.registry(url_or_handle_or_res)` → connects to any local or remote A2A Registry (`.register`, `.unregister`, `.list`, `.get`, `.search`, `.connect`, `.discover`, `.health`).
 
 ---
 
@@ -231,6 +268,7 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 | `LLMError` | HTTP/JSON error from an LLM provider |
 | `System1Error` | HTTP/JSON error from a System 1 provider |
 | `MCPError` | MCP transport or JSON-RPC error |
+| `A2AError` | A2A connection, HTTP, JSON-RPC, or failed-task error |
 | `ToolError` | Tool invocation failure |
 | `EmbedderError` / `VectorError` | Embedding API error or dimension mismatch |
 | `FlowError` | Invalid flow execution state |
@@ -246,8 +284,8 @@ Exact arbitrary-precision base-10 decimal backed by MLWSVM `.dec`.
 llm.fast = {"driver": "openai", "url": "http://127.0.0.1:11434/v1", "model": "gemma4:31b-mlx", "think": false, "reasoning_effort": "none", "timeout_ms": 120000}
 secret llm.claude = {"driver": "anthropic", "model": "claude-sonnet-4-20250514", "api_key": "${ANTHROPIC_API_KEY}"}
 llm.test = {"driver": "mock", "reply": "hello"}
-# Model / LLM Router with declarative rules (has_tools, chars_gt, turns_gt, match) + automatic failover:
-llm.auto = {"driver": "router", "routes": [{"when": "has_tools", "model": "llm.claude"}, {"when": "chars_gt", "value": 800, "model": "llm.claude"}, {"when": "match", "pattern": "architect|debug", "flags": "i", "model": "llm.claude"}], "default": "llm.fast", "fallback": ["llm.claude", "llm.test"]}
+# Model / LLM Router with declarative rules (has_images, has_tools, chars_gt, turns_gt, match) + automatic failover:
+llm.auto = {"driver": "router", "routes": [{"when": "has_images", "model": "llm.vision"}, {"when": "has_tools", "model": "llm.claude"}, {"when": "chars_gt", "value": 800, "model": "llm.claude"}, {"when": "match", "pattern": "architect|debug", "flags": "i", "model": "llm.claude"}], "default": "llm.fast", "fallback": ["llm.claude", "llm.test"]}
 
 # System 1 model (driver: "jev" | "openai" | "mock")
 secret s1.router = {"driver": "jev", "url": "https://api.typesafe.ai/v1", "api_key": "${JEV_API_KEY}"}
