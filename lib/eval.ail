@@ -1,0 +1,230 @@
+# lib/eval.ail — First-Class AI Evaluation & Model Comparison Suite (`ail eval`)
+#
+# Usage:
+#   require "eval"
+#
+#   suite = Eval.define("SupportAgent Eval", target: SupportAgent, threshold: 0.85, concurrency: 4) do |e|
+#     e.case("Refund", input: "Refund invoice #404", expect: "refund")
+#     e.grader(:contains) { |out, exp| out.downcase.include?(exp.downcase) ? 1.0 : 0.0 }
+#   end
+#   report = suite.run
+
+require "tui"
+
+def _eval_invoke_target(target, input)
+  # Support Agent / Flow / Router (with .run) OR Closure / Tool (callable)
+  begin
+    return target.run(input).to_s
+  rescue NoMethodError => _e
+    return target.call(input).to_s
+  end
+end
+
+class EvalSuite
+  def initialize(name, opts = {})
+    @name = name.to_s
+    @target = opts.fetch("target", nil)
+    @threshold = opts.fetch("threshold", 0.8).to_f
+    @concurrency = opts.fetch("concurrency", 4).to_i
+    @cases = []
+    @graders = []
+  end
+
+  def name
+    @name
+  end
+
+  def add_case(label, opts = {})
+    @cases.push({
+      label: label.to_s,
+      input: opts.fetch("input", "").to_s,
+      expect: opts.fetch("expect", "").to_s,
+      tags: opts.fetch("tags", [])
+    })
+    self
+  end
+
+  def example(label, opts = {})
+    add_case(label, opts)
+  end
+
+  # Load JSONL dataset where each line has {"label": ..., "input": ..., "expect": ..., "tags": [...]}
+  def dataset(path)
+    idx = 0
+    File.read(path).lines.each do |line|
+      s = line.strip
+      next if s.empty?
+      rec = JSON.parse(s)
+      idx += 1
+      @cases.push({
+        label: rec.fetch("label", "case-#{idx}").to_s,
+        input: rec.fetch("input", "").to_s,
+        expect: rec.fetch("expect", "").to_s,
+        tags: rec.fetch("tags", [])
+      })
+    end
+    self
+  end
+
+  # Register a deterministic grader returning Float 0.0..1.0 (or Bool)
+  def grader(name, fn = nil)
+    gfn = fn != nil ? fn : ->(out, exp, tc) { yield(out, exp, tc) }
+    @graders.push({ name: name.to_s, kind: :fn, fn: gfn })
+    self
+  end
+
+  # Register a System 1 / LLM-as-a-judge grader using $s1[:judge]
+  def llm_judge(name, opts = {})
+    s1_res = opts.fetch("using", nil)
+    rubric = opts.fetch("rubric", "Is the response accurate and helpful?").to_s
+    @graders.push({ name: name.to_s, kind: :judge, using: s1_res, rubric: rubric })
+    self
+  end
+
+  def _eval_one(target, tc)
+    t0 = Time.now_ms
+    out = ""
+    err = nil
+    begin
+      out = _eval_invoke_target(target, tc["input"])
+    rescue StandardError => e
+      err = e.message
+    end
+    dt = Time.now_ms - t0
+
+    scores = {}
+    sum = 0.0
+    if err != nil
+      @graders.each { |g| scores[g["name"]] = 0.0 }
+      avg = 0.0
+    elsif @graders.empty?
+      exp = tc["expect"]
+      sc = (exp.empty? || out.downcase.include?(exp.downcase)) ? 1.0 : 0.0
+      scores["exact_contains"] = sc
+      avg = sc
+    else
+      @graders.each do |g|
+        sc = 0.0
+        if g["kind"] == :fn
+          v = g["fn"].call(out, tc["expect"], tc)
+          sc = (v == true) ? 1.0 : ((v == false || v == nil) ? 0.0 : v.to_f)
+        else
+          # System 1 judge rubric evaluation
+          prompt = "Rubric: #{g["rubric"]}\nInput: #{tc["input"]}\nExpected: #{tc["expect"]}\nActual Output: #{out}"
+          d = decide using: g["using"], on: prompt do
+            choice :verdict, [:pass, :fail]
+          end
+          sc = d.verdict == :pass ? d.verdict.confidence : 0.0
+        end
+        sc = 0.0 if sc < 0.0
+        sc = 1.0 if sc > 1.0
+        scores[g["name"]] = sc
+        sum += sc
+      end
+      avg = sum / @graders.size.to_f
+    end
+
+    {
+      label: tc["label"],
+      input: tc["input"],
+      expect: tc["expect"],
+      output: out,
+      error: err,
+      ms: dt,
+      scores: scores,
+      score: avg,
+      passed: (err == nil && avg >= 0.5)
+    }
+  end
+
+  def run(opts = {})
+    tgt = opts.fetch("target", @target)
+    raise "EvalSuite '#{@name}' has no target" if tgt == nil
+    quiet = opts.fetch("quiet", false)
+    exit_on_fail = opts.fetch("exit_on_fail", Env.get("AIL_EVAL_MODE", "") == "1")
+
+    t0 = Time.now_ms
+    results = Parallel.map(@cases, concurrency: @concurrency) { |tc| _eval_one(tgt, tc) }
+    total_ms = Time.now_ms - t0
+
+    n = results.size
+    passed = 0
+    score_sum = 0.0
+    results.each do |r|
+      passed += 1 if r["passed"]
+      score_sum += r["score"]
+    end
+    pass_rate = n > 0 ? (passed.to_f / n.to_f) : 1.0
+    avg_score = n > 0 ? (score_sum / n.to_f) : 1.0
+    ok = pass_rate >= @threshold
+
+    report = {
+      name: @name,
+      total: n,
+      passed: passed,
+      failed: n - passed,
+      pass_rate: pass_rate,
+      avg_score: avg_score,
+      threshold: @threshold,
+      duration_ms: total_ms,
+      ok: ok,
+      cases: results
+    }
+
+    unless quiet
+      pct = (pass_rate * 100.0).to_i
+      thr_pct = (@threshold * 100.0).to_i
+      status_badge = ok ? TUI.badge("PASS", :green) : TUI.badge("FAIL", :red)
+      rows = results.map do |r|
+        st = r["passed"] ? TUI.green("✓ pass") : TUI.red("✗ fail")
+        sc_pct = "#{(r["score"] * 100.0).to_i}%"
+        preview = r["error"] != nil ? TUI.red(TUI.truncate(r["error"], 34)) : TUI.truncate(r["output"], 34)
+        [r["label"], st, sc_pct, "#{r["ms"]}ms", preview]
+      end
+      puts ""
+      puts TUI.panel("EVAL · #{@name}",
+        "#{status_badge}  Pass Rate: #{TUI.bold("#{pct}%")} (#{passed}/#{n})  ·  Threshold: #{thr_pct}%  ·  Time: #{total_ms}ms",
+        border: :rounded, border_fg: ok ? :green : :red, width: 78)
+      puts TUI.table(["Case", "Status", "Score", "Time", "Output"], rows,
+        border: :rounded, align: [:left, :left, :right, :right, :left]) unless rows.empty?
+    end
+
+    if opts.has_key?("out") && opts["out"] != nil
+      File.write(opts["out"].to_s, JSON.stringify(report, 2))
+    end
+
+    if exit_on_fail && !ok
+      OS.exit(1)
+    end
+    report
+  end
+end
+
+class EvalNamespace
+  def define(name, opts = {})
+    s = EvalSuite.new(name, opts)
+    yield(s)
+    s
+  end
+
+  # Side-by-side comparison of multiple targets/models on the same EvalSuite
+  def compare(title, suite, targets_hash)
+    rows = []
+    reports = {}
+    targets_hash.each do |label, tgt|
+      rep = suite.run(target: tgt, quiet: true, exit_on_fail: false)
+      reports[label.to_s] = rep
+      pct = "#{(rep["pass_rate"] * 100.0).to_i}%"
+      avg = "#{(rep["avg_score"] * 100.0).to_i}%"
+      st = rep["ok"] ? TUI.green("PASS") : TUI.red("FAIL")
+      rows.push([TUI.bold(label.to_s), st, "#{rep["passed"]}/#{rep["total"]}", pct, avg, "#{rep["duration_ms"]}ms"])
+    end
+    puts ""
+    puts TUI.rule("EVAL COMPARISON · #{title}", width: 76, fg: :cyan, title_fg: :bold)
+    puts TUI.table(["Target", "Result", "Passed", "Pass Rate", "Avg Score", "Time"], rows,
+      border: :rounded, align: [:left, :left, :right, :right, :right, :right])
+    reports
+  end
+end
+
+Eval = EvalNamespace.new

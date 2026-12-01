@@ -80,6 +80,21 @@ pass "check examples/a2a_registry_demo.ail"
 $AIL check examples/a2a_registry_server.ail >/dev/null || fail "check a2a_registry_server.ail"
 pass "check examples/a2a_registry_server.ail"
 
+$AIL check lib/test.ail >/dev/null || fail "check lib/test.ail"
+pass "check lib/test.ail"
+
+$AIL check lib/eval.ail >/dev/null || fail "check lib/eval.ail"
+pass "check lib/eval.ail"
+
+$AIL check lib/trace_viewer.ail >/dev/null || fail "check lib/trace_viewer.ail"
+pass "check lib/trace_viewer.ail"
+
+$AIL check examples/eval_demo.ail >/dev/null || fail "check eval_demo.ail"
+pass "check examples/eval_demo.ail"
+
+$AIL check examples/v06_features_demo.ail >/dev/null || fail "check v06_features_demo.ail"
+pass "check examples/v06_features_demo.ail"
+
 if $AIL check tests/bad_unbounded_cycle.ail >/dev/null 2>&1; then
     fail "bad_unbounded_cycle.ail should have been rejected"
 else
@@ -476,6 +491,44 @@ wait "$REG_PID" || fail "a2a_registry_server did not exit cleanly on SIGTERM"
 rm -f /tmp/ail_reg_srv.log
 echo "$REG_HEALTH" | grep -q '"status":"ok"' || fail "standalone registry /health ($REG_HEALTH)"
 pass "examples/a2a_registry_server.ail standalone daemon /health & graceful SIGTERM shutdown"
+
+echo "=== 19. Evals, Built-in Test Runner, Tracing/Replay & Concurrency/Memory/Workflows ==="
+EVAL_OUT=$($AIL eval examples/eval_demo.ail --env examples/eval_demo.ail.env)
+echo "$EVAL_OUT" | grep -q 'Eval summary: passed=3/3 ok=true' || fail "ail eval summary ($EVAL_OUT)"
+echo "$EVAL_OUT" | grep -q 'SupportModelA' || fail "ail eval compare A ($EVAL_OUT)"
+echo "$EVAL_OUT" | grep -q 'SupportModelB' || fail "ail eval compare B ($EVAL_OUT)"
+echo "$EVAL_OUT" | grep -q '0/3' || fail "ail eval Model B should fail ($EVAL_OUT)"
+pass "ail eval examples/eval_demo.ail concurrent graders, LLM judge, TUI scorecard & A/B comparison"
+
+TEST_OUT=$($AIL test)
+echo "$TEST_OUT" | grep -q '4/4 tests passed' || fail "ail test cases ($TEST_OUT)"
+echo "$TEST_OUT" | grep -q '1/1 test files passed' || fail "ail test runner summary ($TEST_OUT)"
+pass "ail test native unit test runner (tests/core_test.ail)"
+
+V06_OUT=$($AIL run examples/v06_features_demo.ail)
+echo "$V06_OUT" | grep -q '1. mixin:     \[OK\] module & include work' || fail "v06 module/include ($V06_OUT)"
+echo "$V06_OUT" | grep -q '2. http:      get=200:hello:/ping post=201:echo:{"ok":true}' || fail "v06 HTTP ($V06_OUT)"
+echo "$V06_OUT" | grep -q '3. parallel:  cubes=1,8,27,64 all=alpha+beta ch=msg-1,msg-2' || fail "v06 Parallel & Channel ($V06_OUT)"
+echo "$V06_OUT" | grep -q 'last_route=vision' || fail "v06 multimodal images + has_images router ($V06_OUT)"
+echo "$V06_OUT" | grep -q '5. workflow:  suspended=true reason=CFO approval needed -> resumed=completed:900' || fail "v06 durable Flow suspend/resume ($V06_OUT)"
+echo "$V06_OUT" | grep -q '6. a2a_sse:   streaming_cap=1 chunks=6 text=Streaming tokens live over A2A SSE' || fail "v06 A2A SSE streaming ($V06_OUT)"
+pass "examples/v06_features_demo.ail mixins, HTTP, Parallel/Channel, Memory/Vision, Flow suspend/resume & A2A SSE"
+
+cat > /tmp/ail_tr_test.ail <<'EOF'
+mode = OS.args.size > 0 ? OS.args[0] : "live"
+$llm[:tr] = mode == "live" ? { driver: "mock", reply: "Recorded replay payload" } : { driver: "mock", fail: "must not hit provider in replay" }
+agent TrAgent do model $llm[:tr] end
+ans = Trace.span("root_op", { env: "test" }) { TrAgent.run("ping") }
+puts "TR=#{mode}:#{ans}:#{Trace.spans.size}"
+EOF
+TR_LIVE=$($AIL run /tmp/ail_tr_test.ail --record /tmp/ail_tr_test.jsonl -- live)
+TR_REP=$($AIL run /tmp/ail_tr_test.ail --replay /tmp/ail_tr_test.jsonl -- replay)
+TR_VIEW=$(AIL_TTY=0 $AIL trace /tmp/ail_tr_test.jsonl)
+rm -f /tmp/ail_tr_test.ail /tmp/ail_tr_test.jsonl
+echo "$TR_LIVE" | grep -q 'TR=live:Recorded replay payload:2' || fail "trace record ($TR_LIVE)"
+echo "$TR_REP"  | grep -q 'TR=replay:Recorded replay payload:2' || fail "trace replay ($TR_REP)"
+echo "$TR_VIEW" | grep -q 'root_op' || fail "ail trace viewer ($TR_VIEW)"
+pass "Trace.span, --record / --replay offline determinism & ail trace TUI viewer"
 
 echo ""
 echo "All $PASS tests passed!"

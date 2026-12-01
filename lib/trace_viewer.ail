@@ -1,0 +1,155 @@
+# lib/trace_viewer.ail — Interactive TUI Trace Viewer (`ail trace <trace.jsonl>`)
+
+require "tui"
+
+if OS.args.empty?
+  eputs "Usage: ail trace <trace.jsonl>"
+  OS.exit(1)
+end
+
+trace_path = OS.args[0]
+unless File.exists?(trace_path)
+  eputs "ail trace: file not found: #{trace_path}"
+  OS.exit(1)
+end
+
+spans = []
+llm_calls = []
+File.read(trace_path).lines.each do |line|
+  s = line.strip
+  next if s.empty?
+  begin
+    rec = JSON.parse(s)
+    if rec["type"] == "span"
+      spans.push(rec)
+    elsif rec["type"] == "llm"
+      llm_calls.push(rec)
+    end
+  rescue StandardError => _e
+    # skip malformed line
+  end
+end
+
+# Sort spans by numeric span id (sp-1, sp-2, ...) so parents precede children
+i = 1
+while i < spans.size
+  cur = spans[i]
+  cur_n = cur["id"].to_s.gsub("sp-", "").to_i
+  j = i - 1
+  while j >= 0 && spans[j]["id"].to_s.gsub("sp-", "").to_i > cur_n
+    spans[j + 1] = spans[j]
+    j -= 1
+  end
+  spans[j + 1] = cur
+  i += 1
+end
+
+# Compute parent depth for each span
+depth_by_id = {}
+spans.each do |sp|
+  pid = sp["parent_id"]
+  d = (pid != nil && depth_by_id.has_key?(pid)) ? (depth_by_id[pid] + 1) : 0
+  depth_by_id[sp["id"]] = d
+end
+
+total_ms = 0
+total_toks = 0
+spans.each do |sp|
+  total_ms += sp.fetch("duration_ms", 0).to_i
+  attrs = sp.fetch("attrs", {})
+  if attrs != nil && attrs.has_key?("tokens")
+    total_toks += attrs["tokens"].to_i
+  end
+end
+
+if !TUI.tty?
+  # Non-interactive clean summary table for pipes/CI
+  rows = spans.map do |sp|
+    d = depth_by_id.fetch(sp["id"], 0)
+    indent = "  " * d
+    st = sp.fetch("status", "ok") == "ok" ? TUI.green("ok") : TUI.red("err")
+    attrs = sp.fetch("attrs", {})
+    toks = (attrs != nil && attrs.has_key?("tokens")) ? attrs["tokens"].to_s : "-"
+    [sp["id"], "#{indent}#{sp["name"]}", sp.fetch("kind", ""), st, "#{sp.fetch("duration_ms", 0)}ms", toks]
+  end
+  puts TUI.panel("AIL Trace Summary: #{trace_path}",
+    "Spans: #{spans.size}  ·  LLM Calls: #{llm_calls.size}  ·  Total Tokens: #{total_toks}",
+    border: :rounded, border_fg: :cyan, width: 76)
+  puts TUI.table(["ID", "Span", "Kind", "Status", "Dur", "Tokens"], rows,
+    border: :rounded, align: [:left, :left, :left, :left, :right, :right]) unless rows.empty?
+  OS.exit(0)
+end
+
+# Interactive full-screen TUI viewer
+state = { selected: 0, spans: spans, llm_calls: llm_calls }
+
+TUI.app(state) do |app|
+  app.on_key do |st, ev|
+    k = ev["key"]
+    ch = ev["char"]
+    return :quit if k == :esc || ch == "q"
+    n = st["spans"].size
+    if n > 0
+      if k == :up || ch == "k"
+        st["selected"] = (st["selected"] - 1 + n) % n
+      elsif k == :down || ch == "j"
+        st["selected"] = (st["selected"] + 1) % n
+      end
+    end
+    st
+  end
+
+  app.render do |st, sz|
+    w = sz["cols"]
+    w = 78 if w < 60
+    w = 100 if w > 100
+    hdr = TUI.status_bar(
+      " 🔎 AIL TRACE VIEWER · #{Path.basename(trace_path)} ",
+      " #{st["spans"].size} spans · #{st["llm_calls"].size} LLM calls · #{total_toks} tok ",
+      bg: :blue, fg: :bright_white, width: w
+    )
+
+    if st["spans"].empty?
+      return TUI.vstack([hdr, "", TUI.panel("Empty Trace", "No spans recorded in #{trace_path}", width: w)])
+    end
+
+    left_w = 42
+    right_w = w - left_w - 2
+    list_lines = []
+    i = 0
+    while i < st["spans"].size
+      sp = st["spans"][i]
+      d = depth_by_id.fetch(sp["id"], 0)
+      ind = "  " * d
+      ok_dot = sp.fetch("status", "ok") == "ok" ? TUI.green("●") : TUI.red("✗")
+      dur = TUI.dim("#{sp.fetch("duration_ms", 0)}ms")
+      lbl = "#{ind}#{ok_dot} #{sp["name"]} #{dur}"
+      if i == st["selected"]
+        list_lines.push("#{TUI.cyan("❯")} #{TUI.bold(lbl)}")
+      else
+        list_lines.push("  #{lbl}")
+      end
+      i += 1
+    end
+
+    sel = st["spans"][st["selected"]]
+    attrs = sel.fetch("attrs", {})
+    detail_kv = [
+      ["Span ID",  sel["id"].to_s],
+      ["Parent",   sel["parent_id"] == nil ? "(root)" : sel["parent_id"].to_s],
+      ["Name",     TUI.bold(sel["name"].to_s)],
+      ["Kind",     TUI.cyan(sel.fetch("kind", "").to_s)],
+      ["Status",   sel.fetch("status", "ok") == "ok" ? TUI.badge("OK", :green) : TUI.badge("ERROR", :red)],
+      ["Duration", "#{sel.fetch("duration_ms", 0)} ms"],
+      ["Time",     TUI.dim(sel.fetch("timestamp", "").to_s)]
+    ]
+    if attrs != nil
+      attrs.each { |ak, av| detail_kv.push([ak.to_s, av.to_s]) }
+    end
+
+    left_box  = TUI.panel("Span Tree", list_lines.join("\n"), border: :rounded, border_fg: :cyan, width: left_w, pad_y: 1)
+    right_box = TUI.panel("Span Inspector", TUI.kv(detail_kv), border: :rounded, border_fg: :magenta, width: right_w, pad_y: 1)
+    ftr = TUI.rule("↑/↓ inspect span · q quit", width: w, fg: :gray, title_fg: :dim, align: :center)
+    TUI.vstack([hdr, "", TUI.hstack([left_box, right_box], gap: 2), "", ftr])
+  end
+end

@@ -5,6 +5,7 @@
 #include "sema.h"
 #include "util.h"
 
+#include <dirent.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -47,9 +48,12 @@ static void usage(void) {
         "Usage:\n"
         "  ail check  <file.ail>                     Lex, parse, verify schemas & flow graphs\n"
         "  ail build  <file.ail> [-o out.masm]       Compile to MLWSVM assembly (.masm)\n"
-        "  ail run    <file.ail> [--env FILE] [-- <args...>]\n"
+        "  ail run    <file.ail> [--env FILE] [--record F] [--replay F] [-- <args...>]\n"
         "                                            Compile and execute on mlwsvm\n"
         "  ail debug  <file.ail> [--env FILE]        Launch mlwsvm debugger with .loc source info\n"
+        "  ail trace  <trace.jsonl>                  Inspect recorded trace in interactive TUI viewer\n"
+        "  ail test   [files_or_dir...]              Run AIL test files (*_test.ail)\n"
+        "  ail eval   <file.ail> [--env FILE]        Run eval suites and fail if below threshold\n"
         "  ail repl   [--env FILE]                   Start interactive AIL REPL\n"
         "  ail bundle <file.ail> -o <bin>            Bundle into a standalone executable\n"
         "  ail version                               Print version\n",
@@ -482,6 +486,80 @@ static int run_repl(const char *env_file) {
     return 0;
 }
 
+static int run_ail_file(const char *in_path, const char *env_file, bool is_debug,
+                        int extra_argc, char **extra_argv) {
+    StrBuf masm;
+    sb_init(&masm);
+    if (!compile_file(in_path, true, &masm, NULL)) {
+        sb_free(&masm);
+        return 1;
+    }
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "/tmp/ail_%d.masm", (int)getpid());
+    if (!write_entire_file(tmp_path, masm.data, masm.len)) {
+        fprintf(stderr, "ail: failed to write temp file '%s'\n", tmp_path);
+        sb_free(&masm);
+        return 1;
+    }
+    sb_free(&masm);
+
+    const char *rt = find_runtime_dir();
+    const char *vm = find_mlwsvm();
+
+    char *vargv[128];
+    int k = 0;
+    vargv[k++] = (char *)vm;
+    vargv[k++] = is_debug ? "debug" : "run";
+    vargv[k++] = "-L";
+    vargv[k++] = (char *)rt;
+    if (env_file) {
+        vargv[k++] = "--env";
+        vargv[k++] = (char *)env_file;
+        setenv("AIL_ENV_FILE", env_file, 1);
+    }
+    if (!getenv("AIL_TTY")) {
+        setenv("AIL_TTY", (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) ? "1" : "0", 1);
+    }
+    vargv[k++] = tmp_path;
+    for (int i = 0; i < extra_argc && k < 126; i++) {
+        vargv[k++] = extra_argv[i];
+    }
+    vargv[k] = NULL;
+
+    int rc = run_exec(vargv);
+    unlink(tmp_path);
+    return rc;
+}
+
+static void collect_test_files(const char *path, char **out, size_t *count, size_t cap) {
+    struct stat st;
+    if (stat(path, &st) != 0) return;
+    if (S_ISREG(st.st_mode)) {
+        if (*count < cap) out[(*count)++] = strdup(path);
+        return;
+    }
+    if (!S_ISDIR(st.st_mode)) return;
+    DIR *d = opendir(path);
+    if (!d) return;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        char full[PATH_MAX];
+        snprintf(full, sizeof(full), "%s/%s", path, ent->d_name);
+        struct stat cst;
+        if (stat(full, &cst) != 0) continue;
+        if (S_ISDIR(cst.st_mode)) {
+            collect_test_files(full, out, count, cap);
+        } else if (S_ISREG(cst.st_mode)) {
+            size_t nlen = strlen(ent->d_name);
+            if (nlen >= 9 && strcmp(ent->d_name + nlen - 9, "_test.ail") == 0) {
+                if (*count < cap) out[(*count)++] = strdup(full);
+            }
+        }
+    }
+    closedir(d);
+}
+
 int main(int argc, char **argv) {
     if (argc > 0) init_exe_dir(argv[0]);
     if (argc < 2) {
@@ -543,11 +621,93 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (strcmp(cmd, "eval") == 0) {
+        if (argc < 3) { usage(); return 1; }
+        const char *in_path = argv[2];
+        const char *env_file = NULL;
+        int prog_args_start = argc;
+        for (int i = 3; i < argc; i++) {
+            if (strcmp(argv[i], "--") == 0) { prog_args_start = i + 1; break; }
+            if (strcmp(argv[i], "--env") == 0 && i + 1 < argc) env_file = argv[++i];
+            else { prog_args_start = i; break; }
+        }
+        setenv("AIL_EVAL_MODE", "1", 1);
+        return run_ail_file(in_path, env_file, false, argc - prog_args_start, argv + prog_args_start);
+    }
+
+    if (strcmp(cmd, "test") == 0) {
+        const char *env_file = NULL;
+        char *files[256];
+        size_t nfiles = 0;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--env") == 0 && i + 1 < argc) {
+                env_file = argv[++i];
+            } else {
+                collect_test_files(argv[i], files, &nfiles, 256);
+            }
+        }
+        if (nfiles == 0 && argc == 2) {
+            collect_test_files("tests", files, &nfiles, 256);
+        }
+        if (nfiles == 0) {
+            fprintf(stderr, "ail test: no *_test.ail files found\n");
+            return 1;
+        }
+        size_t passed = 0, failed = 0;
+        for (size_t i = 0; i < nfiles; i++) {
+            printf("TEST %s\n", files[i]);
+            int rc = run_ail_file(files[i], env_file, false, 0, NULL);
+            if (rc == 0) passed++;
+            else failed++;
+            free(files[i]);
+        }
+        printf("\nail test: %zu/%zu test files passed\n", passed, passed + failed);
+        return failed == 0 ? 0 : 1;
+    }
+
+    if (strcmp(cmd, "trace") == 0) {
+        if (argc < 3) { usage(); return 1; }
+        char viewer_path[PATH_MAX];
+        resolve_req_path(NULL, "trace_viewer", viewer_path, sizeof(viewer_path));
+        StrBuf masm;
+        sb_init(&masm);
+        if (!compile_file(viewer_path, true, &masm, NULL)) {
+            sb_free(&masm);
+            return 1;
+        }
+        char tmp_path[128];
+        snprintf(tmp_path, sizeof(tmp_path), "/tmp/ail_trace_%d.masm", (int)getpid());
+        if (!write_entire_file(tmp_path, masm.data, masm.len)) {
+            sb_free(&masm);
+            return 1;
+        }
+        sb_free(&masm);
+        const char *rt = find_runtime_dir();
+        const char *vm = find_mlwsvm();
+        if (!getenv("AIL_TTY")) {
+            setenv("AIL_TTY", (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) ? "1" : "0", 1);
+        }
+        char *vargv[16];
+        int k = 0;
+        vargv[k++] = (char *)vm;
+        vargv[k++] = "run";
+        vargv[k++] = "-L";
+        vargv[k++] = (char *)rt;
+        vargv[k++] = tmp_path;
+        vargv[k++] = argv[2];
+        vargv[k] = NULL;
+        int rc = run_exec(vargv);
+        unlink(tmp_path);
+        return rc;
+    }
+
     if (strcmp(cmd, "run") == 0 || strcmp(cmd, "debug") == 0) {
         if (argc < 3) { usage(); return 1; }
         bool is_debug = (strcmp(cmd, "debug") == 0);
         const char *in_path = argv[2];
         const char *env_file = NULL;
+        const char *record_file = NULL;
+        const char *replay_file = NULL;
         int prog_args_start = argc;
         for (int i = 3; i < argc; i++) {
             if (strcmp(argv[i], "--") == 0) {
@@ -556,6 +716,10 @@ int main(int argc, char **argv) {
             }
             if (strcmp(argv[i], "--env") == 0 && i + 1 < argc) {
                 env_file = argv[++i];
+            } else if (strcmp(argv[i], "--record") == 0 && i + 1 < argc) {
+                record_file = argv[++i];
+            } else if (strcmp(argv[i], "--replay") == 0 && i + 1 < argc) {
+                replay_file = argv[++i];
             } else {
                 prog_args_start = i;
                 break;
@@ -592,6 +756,8 @@ int main(int argc, char **argv) {
             vargv[k++] = (char *)env_file;
             setenv("AIL_ENV_FILE", env_file, 1);
         }
+        if (record_file) setenv("AIL_TRACE_RECORD", record_file, 1);
+        if (replay_file) setenv("AIL_TRACE_REPLAY", replay_file, 1);
         if (!getenv("AIL_TTY")) {
             setenv("AIL_TTY", (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) ? "1" : "0", 1);
         }

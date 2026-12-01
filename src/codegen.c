@@ -681,6 +681,113 @@ static void emit_expr(Codegen *cg, Node *n) {
                 break;
             }
 
+            /* HTTP.get / HTTP.post / HTTP.request / HTTP.start */
+            if (n->u.call.recv && n->u.call.recv->kind == ND_IDENT &&
+                strcmp(n->u.call.recv->u.ident.name, "HTTP") == 0) {
+                if (strcmp(n->u.call.name, "get") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call httpmod.http_get (R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "post") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call httpmod.http_post (R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "request") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call httpmod.http_request (R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "start") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    push R3\n");
+                    if (n->u.call.has_block) {
+                        emit_closure_fn(cg, &n->u.call.block_params, &n->u.call.block_body, true, n->span, true);
+                    } else {
+                        sb_append(cg->cur, "    mov R3, null\n");
+                    }
+                    sb_append(cg->cur, "    pop R4\n");
+                    sb_append(cg->cur, "    call httpmod.http_start (R4, R3) -> (R3)\n");
+                    break;
+                }
+            }
+
+            /* Parallel.map / Parallel.all */
+            if (n->u.call.recv && n->u.call.recv->kind == ND_IDENT &&
+                strcmp(n->u.call.recv->u.ident.name, "Parallel") == 0) {
+                if (strcmp(n->u.call.name, "map") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    push R3\n");
+                    if (n->u.call.has_block) {
+                        emit_closure_fn(cg, &n->u.call.block_params, &n->u.call.block_body, true, n->span, true);
+                    } else {
+                        sb_append(cg->cur, "    mov R3, null\n");
+                    }
+                    sb_append(cg->cur, "    pop R4\n");
+                    sb_append(cg->cur, "    call concmod.parallel_map (R4, R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "all") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call concmod.parallel_all (R3) -> (R3)\n");
+                    break;
+                }
+            }
+
+            /* Channel.new */
+            if (n->u.call.recv && n->u.call.recv->kind == ND_IDENT &&
+                strcmp(n->u.call.recv->u.ident.name, "Channel") == 0 &&
+                strcmp(n->u.call.name, "new") == 0) {
+                emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                sb_append(cg->cur, "    call concmod.channel_new (R3) -> (R3)\n");
+                break;
+            }
+
+            /* Memory.new(...) -> ail.memory.new_memory */
+            if (n->u.call.recv && n->u.call.recv->kind == ND_IDENT &&
+                strcmp(n->u.call.recv->u.ident.name, "Memory") == 0 &&
+                strcmp(n->u.call.name, "new") == 0) {
+                emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                sb_append(cg->cur, "    call memmod.new_memory (R3) -> (R3)\n");
+                break;
+            }
+
+            /* Trace.span / Trace.spans / Trace.record / Trace.replay / Trace.clear */
+            if (n->u.call.recv && n->u.call.recv->kind == ND_IDENT &&
+                strcmp(n->u.call.recv->u.ident.name, "Trace") == 0) {
+                if (strcmp(n->u.call.name, "span") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    push R3\n");
+                    if (n->u.call.has_block) {
+                        emit_closure_fn(cg, &n->u.call.block_params, &n->u.call.block_body, true, n->span, true);
+                    } else {
+                        sb_append(cg->cur, "    mov R3, null\n");
+                    }
+                    sb_append(cg->cur, "    pop R4\n");
+                    sb_append(cg->cur, "    call tracemod.trace_span_call (R4, R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "spans") == 0) {
+                    sb_append(cg->cur, "    call tracemod.trace_spans_call () -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "record") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call tracemod.trace_record_call (R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "replay") == 0) {
+                    emit_call_args_list(cg, &n->u.call.args, &n->u.call.kwargs);
+                    sb_append(cg->cur, "    call tracemod.trace_replay_call (R3) -> (R3)\n");
+                    break;
+                }
+                if (strcmp(n->u.call.name, "clear") == 0) {
+                    sb_append(cg->cur, "    call tracemod.trace_clear_call () -> (R3)\n");
+                    break;
+                }
+            }
+
             /* Stdlib module calls (File.read, Files.glob, JSON.parse, Config.get) */
             char modfn[128];
             if (is_stdlib_module_call(n, modfn, sizeof(modfn))) {
@@ -900,12 +1007,63 @@ static void emit_expr(Codegen *cg, Node *n) {
                     sb_append(cg->cur, ", R3)\n");
                 }
             }
+            for (size_t i = 0; i < n->u.class_nd.body.len; i++) {
+                Node *m = n->u.class_nd.body.items[i];
+                if (m->kind == ND_INCLUDE) {
+                    sb_append(cg->cur, "    mov R4, LOC[0]\n");
+                    sb_append(cg->cur, "    call core.env_get (R4, ");
+                    sb_append_escaped(cg->cur, m->u.inc_nd.name, strlen(m->u.inc_nd.name));
+                    sb_append(cg->cur, ") -> (I0, R5)\n");
+                    sb_append(cg->cur, "    mov R4, SP[0]\n");
+                    sb_append(cg->cur, "    call core.class_include (R4, R5)\n");
+                }
+            }
             sb_append(cg->cur, "    pop R3\n");
             break;
         }
 
-        case ND_MODULE:
+        case ND_MODULE: {
+            sb_append(cg->cur, "    mov R5, null\n");
+            sb_append(cg->cur, "    call core.mk_class (");
+            sb_append_escaped(cg->cur, n->u.mod_nd.name, strlen(n->u.mod_nd.name));
+            sb_append(cg->cur, ", R5) -> (R3)\n");
+            sb_append(cg->cur, "    push R3\n");
+            sb_append(cg->cur, "    mov R4, LOC[0]\n");
+            sb_append(cg->cur, "    call core.env_def (R4, ");
+            sb_append_escaped(cg->cur, n->u.mod_nd.name, strlen(n->u.mod_nd.name));
+            sb_append(cg->cur, ", R3)\n");
+            for (size_t i = 0; i < n->u.mod_nd.body.len; i++) {
+                Node *m = n->u.mod_nd.body.items[i];
+                if (m->kind == ND_DEF) {
+                    emit_closure_fn(cg, &m->u.def_nd.params, &m->u.def_nd.body, false, m->span, false);
+                    sb_append(cg->cur, "    mov R4, SP[0]\n");
+                    sb_append(cg->cur, "    call core.class_def_method (R4, ");
+                    sb_append_escaped(cg->cur, m->u.def_nd.name, strlen(m->u.def_nd.name));
+                    sb_append(cg->cur, ", R3)\n");
+                }
+            }
+            for (size_t i = 0; i < n->u.mod_nd.body.len; i++) {
+                Node *m = n->u.mod_nd.body.items[i];
+                if (m->kind == ND_INCLUDE) {
+                    sb_append(cg->cur, "    mov R4, LOC[0]\n");
+                    sb_append(cg->cur, "    call core.env_get (R4, ");
+                    sb_append_escaped(cg->cur, m->u.inc_nd.name, strlen(m->u.inc_nd.name));
+                    sb_append(cg->cur, ") -> (I0, R5)\n");
+                    sb_append(cg->cur, "    mov R4, SP[0]\n");
+                    sb_append(cg->cur, "    call core.class_include (R4, R5)\n");
+                }
+            }
+            sb_append(cg->cur, "    pop R3\n");
+            break;
+        }
+
         case ND_INCLUDE:
+            sb_append(cg->cur, "    mov R4, LOC[0]\n");
+            sb_append(cg->cur, "    call core.env_get (R4, ");
+            sb_append_escaped(cg->cur, n->u.inc_nd.name, strlen(n->u.inc_nd.name));
+            sb_append(cg->cur, ") -> (I0, R5)\n");
+            sb_append(cg->cur, "    mov R4, LOC[0]\n");
+            sb_append(cg->cur, "    call core.env_include (R4, R5)\n");
             sb_append(cg->cur, "    mov R3, null\n");
             break;
 
@@ -1178,6 +1336,10 @@ static void emit_expr(Codegen *cg, Node *n) {
                 emit_expr(cg, n->u.agent_nd.context_view);
                 sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"context_view\", R3\n");
             }
+            if (n->u.agent_nd.memory) {
+                emit_expr(cg, n->u.agent_nd.memory);
+                sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"memory\", R3\n");
+            }
             if (n->u.agent_nd.tools) {
                 emit_expr(cg, n->u.agent_nd.tools);
                 sb_append(cg->cur, "    mov R4, SP[0]\n    mset R4, \"tools\", R3\n");
@@ -1447,6 +1609,10 @@ bool codegen_module(const char *source_file, Node *program, const SemaInfo *sema
     sb_append(out_masm, ".import ail.router as routermod\n");
     sb_append(out_masm, ".import ail.a2a as a2amod\n");
     sb_append(out_masm, ".import ail.a2a_registry as a2areg\n");
+    sb_append(out_masm, ".import ail.http_mod as httpmod\n");
+    sb_append(out_masm, ".import ail.concurrency as concmod\n");
+    sb_append(out_masm, ".import ail.memory as memmod\n");
+    sb_append(out_masm, ".import ail.trace as tracemod\n");
     sb_append(out_masm, ".import ail.stubs as stubs\n");
     sb_append(out_masm, ".debug_format core.debug_format\n");
 

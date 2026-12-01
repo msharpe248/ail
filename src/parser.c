@@ -1101,6 +1101,7 @@ static Node *parse_agent_decl(Parser *p) {
     while (!at(p, TOK_END) && !at(p, TOK_EOF)) {
         if (at_ident(p, "model")) { bump(p); n->u.agent_nd.model = parse_expr(p); }
         else if (at_ident(p, "context_view")) { bump(p); n->u.agent_nd.context_view = parse_expr(p); }
+        else if (at_ident(p, "memory")) { bump(p); n->u.agent_nd.memory = parse_expr(p); }
         else if (at_ident(p, "tools")) { bump(p); n->u.agent_nd.tools = parse_expr(p); }
         else if (at_ident(p, "mcp")) { bump(p); n->u.agent_nd.mcp = parse_expr(p); }
         else if (at_ident(p, "skills")) { bump(p); n->u.agent_nd.skills = parse_expr(p); }

@@ -334,6 +334,32 @@ static void check_expr_walk(Sema *s, Node *n) {
         case ND_CLASS:
             for (size_t i = 0; i < n->u.class_nd.body.len; i++) check_expr_walk(s, n->u.class_nd.body.items[i]);
             break;
+        case ND_MODULE:
+            for (size_t i = 0; i < n->u.mod_nd.body.len; i++) check_expr_walk(s, n->u.mod_nd.body.items[i]);
+            break;
+        case ND_CALL:
+            check_expr_walk(s, n->u.call.recv);
+            for (size_t i = 0; i < n->u.call.args.len; i++) check_expr_walk(s, n->u.call.args.items[i]);
+            for (size_t i = 0; i < n->u.call.kwargs.len; i++) check_expr_walk(s, n->u.call.kwargs.items[i].val);
+            for (size_t i = 0; i < n->u.call.block_body.len; i++) check_expr_walk(s, n->u.call.block_body.items[i]);
+            break;
+        case ND_LAMBDA:
+            for (size_t i = 0; i < n->u.lambda.body.len; i++) check_expr_walk(s, n->u.lambda.body.items[i]);
+            break;
+        case ND_WHILE:
+            check_expr_walk(s, n->u.while_nd.cond);
+            for (size_t i = 0; i < n->u.while_nd.body.len; i++) check_expr_walk(s, n->u.while_nd.body.items[i]);
+            break;
+        case ND_BEGIN:
+            for (size_t i = 0; i < n->u.begin_nd.body.len; i++) check_expr_walk(s, n->u.begin_nd.body.items[i]);
+            for (size_t i = 0; i < n->u.begin_nd.rescue_len; i++)
+                for (size_t j = 0; j < n->u.begin_nd.rescues[i].body.len; j++)
+                    check_expr_walk(s, n->u.begin_nd.rescues[i].body.items[j]);
+            for (size_t i = 0; i < n->u.begin_nd.ensure_body.len; i++) check_expr_walk(s, n->u.begin_nd.ensure_body.items[i]);
+            break;
+        case ND_RETURN:
+            check_expr_walk(s, n->u.ret.val);
+            break;
         case ND_TOOL:
             for (size_t i = 0; i < n->u.tool_nd.body.len; i++) check_expr_walk(s, n->u.tool_nd.body.items[i]);
             break;

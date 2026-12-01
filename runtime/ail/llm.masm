@@ -4,11 +4,51 @@
 .module ail.llm
 .import ail.core as core
 .import ail.config as cfg
+.import ail.trace as tr
 .import std.http as http
 .export chat
 .export get_last_route
+.export encode_image_url
 
 last_route: .zero 8
+
+; Convert a local image file path or URL/data URI into an OpenAI/Ollama-compatible image_url string
+.func encode_image_url(ref path_or_url) -> ref
+    call core.to_str (path_or_url) -> (R1)
+    ncall "text.starts_with" (R1, "http://") -> (I0)
+    bnz I0, ret_same
+    ncall "text.starts_with" (R1, "https://") -> (I0)
+    bnz I0, ret_same
+    ncall "text.starts_with" (R1, "data:") -> (I0)
+    bnz I0, ret_same
+    ; Local file -> read bytes & base64 encode with inferred MIME type
+    ncall "fs.read_file" (R1) -> (R2)
+    ncall "base64.encode" (R2, false) -> (R3)
+    ncall "text.lower" (R1) -> (R4)
+    mov R5, "image/png"
+    ncall "text.ends_with" (R4, ".jpg") -> (I1)
+    bnz I1, m_jpg
+    ncall "text.ends_with" (R4, ".jpeg") -> (I1)
+    bnz I1, m_jpg
+    ncall "text.ends_with" (R4, ".webp") -> (I1)
+    bnz I1, m_webp
+    ncall "text.ends_with" (R4, ".gif") -> (I1)
+    bnz I1, m_gif
+    jmp mk_uri
+m_jpg:
+    mov R5, "image/jpeg"
+    jmp mk_uri
+m_webp:
+    mov R5, "image/webp"
+    jmp mk_uri
+m_gif:
+    mov R5, "image/gif"
+mk_uri:
+    strcat R6, "data:", R5, ";base64,", R3
+    ret R6
+ret_same:
+    ret R1
+.endf
 
 .func get_last_route() -> ref
     mov R0, @last_route
@@ -691,9 +731,39 @@ a_http_err:
     bnz I2, 1b
     mget.r R4, R2, "content", ""
     bz.r R4, 1b
-    mov R1, R4
+    typeof I3, R4
+    beq I3, 1, 2f
+    bne I3, 5, 1b
+    ; Multimodal content array: extract first text part
+    len I4, R4
+    mov I5, 0
+3:  bge I5, I4, 1b
+    mov R5, R4[I5]
+    inc I5
+    mget.r R6, R5, "type", ""
+    strcmp I6, R6, "text"
+    bnz I6, 3b
+    mget.r R1, R5, "text", ""
+    jmp 1b
+2:  mov R1, R4
     jmp 1b
 9:  ret R1
+.endf
+
+.func msgs_have_images(ref msgs) -> i64
+    bz.r msgs, ret_no
+    len I0, msgs
+    mov I1, 0
+1:  bge I1, I0, ret_no
+    mov R1, msgs[I1]
+    inc I1
+    mget.r R2, R1, "content", null
+    bz.r R2, 1b
+    typeof I2, R2
+    bne I2, 5, 1b
+    ret 1
+ret_no:
+    ret 0
 .endf
 
 .func total_msg_chars(ref msgs) -> i64
@@ -706,6 +776,8 @@ a_http_err:
     inc I2
     mget.r R2, R1, "content", ""
     bz.r R2, 1b
+    typeof I4, R2
+    bne I4, 1, 1b
     len I3, R2
     add I0, I0, I3
     jmp 1b
@@ -740,8 +812,16 @@ rt_loop:
     bz I7, rt_loop
 
     strcmp I8, R6, "has_tools"
-    bnz I8, chk_chars
+    bnz I8, chk_imgs
     bz I4, rt_loop
+    call strip_llm_prefix (R7) -> (R8)
+    ret R8
+
+chk_imgs:
+    strcmp I8, R6, "has_images"
+    bnz I8, chk_chars
+    call msgs_have_images (msgs) -> (I12)
+    bz I12, rt_loop
     call strip_llm_prefix (R7) -> (R8)
     ret R8
 
@@ -873,15 +953,38 @@ no_cands:
 
 dispatch:
     strcmp I0, R6, "router"
-    bnz I0, chk_mock
+    bnz I0, chk_replay
     call chat_router (R4, R5, messages, tools_spec, opts) -> (R7)
     jmp emit_evt
-chk_mock:
+
+chk_replay:
+    ; Deterministic offline replay when --replay <trace.jsonl> or Trace.replay is active!
+    call tr.next_replay_llm (R4) -> (R7)
+    bz.r R7, run_live
+    mget.r R11, R7, "content", ""
+    call emit_mock_stream (R11, R10)
+    mov @last_route, R4
+    mnew R12
+    mset R12, "binding", R4
+    call core.mk_bool (1) -> (R13)
+    mset R12, "replayed", R13
+    strcat R14, "llm.", R4
+    call tr.begin_span (R14, "llm", R12) -> (R15)
+    call tr.end_span (R15, "ok", null)
+    jmp emit_evt
+
+run_live:
+    strcat R14, "llm.", R4
+    mnew R12
+    mset R12, "binding", R4
+    mset R12, "driver", R6
+    call tr.begin_span (R14, "llm", R12) -> (R15)
+.try tr_llm_err
     strcmp I0, R6, "mock"
     bnz I0, chk_oai
     call chat_mock (R5, messages, tools_spec, R10) -> (R7)
     mov @last_route, R4
-    jmp emit_evt
+    jmp tr_llm_ok
 chk_oai:
     strcmp I0, R6, "openai"
     bz I0, do_oai
@@ -891,17 +994,37 @@ do_oai:
     bz.r R10, do_oai_sync
     call chat_openai_stream (R5, messages, tools_spec, opts, R10) -> (R7)
     mov @last_route, R4
-    jmp emit_evt
+    jmp tr_llm_ok
 do_oai_sync:
     call chat_openai (R5, messages, tools_spec, opts) -> (R7)
     mov @last_route, R4
-    jmp emit_evt
+    jmp tr_llm_ok
 chk_ant:
     strcmp I0, R6, "anthropic"
     bnz I0, bad_drv
     call chat_anthropic (R5, messages, tools_spec, opts) -> (R7)
     mov @last_route, R4
+tr_llm_ok:
+.endtry
+    mnew R16
+    mget.r R17, R7, "model", R4
+    mset R16, "model", R17
+    mget.r R18, R7, "usage", null
+    bz.r R18, 1f
+    call map_get_i64 (R18, "total_tokens", 0) -> (I2)
+    call core.mk_int (I2) -> (R19)
+    mset R16, "tokens", R19
+1:  call tr.end_span (R15, "ok", R16)
+    call tr.record_llm_call (R4, R7)
     jmp emit_evt
+
+tr_llm_err:
+    catch R16
+    call core.exc_message (R16) -> (R17)
+    mnew R18
+    mset R18, "error", R17
+    call tr.end_span (R15, "error", R18)
+    throw R16
 
 emit_evt:
     ncall "monitor.on" -> (I1)

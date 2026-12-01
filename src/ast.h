@@ -347,6 +347,7 @@ struct Node {
             const char *name;
             Node *model;
             Node *context_view;
+            Node *memory;
             Node *tools;
             Node *mcp;
             Node *skills;

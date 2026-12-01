@@ -1,0 +1,45 @@
+# examples/eval_demo.ail — First-Class Eval Suite & Side-by-Side Model Comparison (`ail eval`)
+#
+# Run:
+#   ./ail eval examples/eval_demo.ail --env examples/eval_demo.ail.env
+
+require "eval"
+
+expect config do
+  $llm[:model_a]
+  $llm[:model_b]
+  $s1[:judge]
+end
+
+agent SupportModelA do
+  model  $llm[:model_a]
+  system "You are a crisp, accurate support specialist."
+end
+
+agent SupportModelB do
+  model  $llm[:model_b]
+  system "You are a baseline support bot."
+end
+
+suite = Eval.define("Support Quality Suite",
+  target: SupportModelA,
+  threshold: 0.75,
+  concurrency: 3
+) do |e|
+  e.add_case("Refund Policy",  input: "How do I get a refund for invoice #404?", expect: "refund", tags: ["billing"])
+  e.add_case("API Outage",     input: "Our API requests return 503",             expect: "status", tags: ["ops"])
+  e.add_case("Password Reset", input: "I locked myself out of my account",       expect: "reset",  tags: ["auth"])
+
+  e.grader(:contains) { |out, exp, _tc| out.downcase.include?(exp.downcase) ? 1.0 : 0.0 }
+  e.grader(:concise)  { |out, _exp, _tc| out.size <= 240 ? 1.0 : 0.5 }
+  e.llm_judge(:helpful, using: $s1[:judge], rubric: "Is the response accurate, polite, and actionable?")
+end
+
+report = suite.run
+puts "Eval summary: passed=#{report["passed"]}/#{report["total"]} ok=#{report["ok"]}"
+
+# Side-by-side comparison of two models on the exact same suite
+Eval.compare("Model A vs Model B", suite, {
+  "SupportModelA" => SupportModelA,
+  "SupportModelB" => SupportModelB
+})

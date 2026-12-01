@@ -77,7 +77,7 @@ no_task:
     mset R2, "description", srv->A2aServer.description
     mset R2, "version", srv->A2aServer.version
     mset R2, "url", base_url
-    ncall "json.parse" ("{\"streaming\":false,\"pushNotifications\":false}") -> (R3)
+    ncall "json.parse" ("{\"streaming\":true,\"pushNotifications\":false}") -> (R3)
     mset R2, "capabilities", R3
     lnew R4
     lpush R4, "text/plain"
@@ -173,7 +173,53 @@ empty:
     ret ""
 .endf
 
-; Invoke the configured A2A handler (Agent, Flow, Tool, or Closure)
+; Stream handler bridge: UP[0] = conn -> writes SSE data chunk per token
+.func sse_token_sink(ref self_v, ref args, ref block) -> ref
+    mov R3, UP[0]                     ; conn handle
+    mov R4, ""
+    len I0, args
+    bz I0, 1f
+    call core.to_str (args[0]) -> (R4)
+1:  mnew R5
+    mset R5, "token", R4
+    ncall "json.stringify" (R5, 0) -> (R6)
+    strcat R7, "data: ", R6, "\n\n"
+    call http.write_chunk (R3, R7)
+    ret null
+.endf
+
+; Stream closure passed to std.http response {"stream": closure}: UP[0] = handler, UP[1] = input_text
+.func a2a_stream_writer(ref conn)
+    call core.init ()
+    mov R1, UP[0]                     ; handler
+    mov R2, UP[1]                     ; input_text
+    closure sse_token_sink (conn) -> (R3)
+    call core.mk_closure (R3) -> (R4)
+    ; If handler is Agent or Router AilObj, call .stream(input_text) { |tok| ... }
+    bnisa R1, core.AilObj, fallback_run
+    mov R5, R1->core.AilObj.klass
+    bz.r R5, fallback_run
+    mov R6, R5->core.AilClass.name
+    strcmp I0, R6, "Agent"
+    bz I0, do_stream
+    strcmp I0, R6, "Router"
+    bnz I0, fallback_run
+do_stream:
+    lnew R7
+    lpush R7, R2
+    call core.send_msg (R1, "stream", R7, R4) -> (R8)
+    jmp send_done
+fallback_run:
+    call invoke_a2a_handler (R1, R2) -> (R8)
+    lnew R9
+    lpush R9, R8
+    call core.call_val (R4, R9, null) -> (R10)
+send_done:
+    call http.write_chunk (conn, "data: [DONE]\n\n")
+    ret
+.endf
+
+; Invoke the configured A2A handler (Agent, Flow, Router, Tool, or Closure)
 .func invoke_a2a_handler(ref handler, ref input_text) -> ref
     bz.r handler, ret_echo
     bnisa handler, core.AilObj, try_call
@@ -289,11 +335,30 @@ chk_post:
     mget.r R11, R9, "method", ""
     mget.r R12, R9, "params", null
 
+    ; message/stream or tasks/sendSubscribe -> SSE chunked token stream!
+    strcmp I2, R11, "message/stream"
+    bz I2, do_stream_req
+    strcmp I2, R11, "tasks/sendSubscribe"
+    bz I2, do_stream_req
+
     ; message/send or tasks/send
     strcmp I2, R11, "message/send"
     bz I2, do_send
     strcmp I2, R11, "tasks/send"
     bnz I2, chk_get_task
+    jmp do_send
+
+do_stream_req:
+    call extract_message_text (R12) -> (R13)
+    closure a2a_stream_writer (R1->A2aServer.handler, R13) -> (R14)
+    mnew R5
+    mset R5, "status", 200
+    mnew R6
+    mset R6, "Content-Type", "text/event-stream"
+    mset R6, "Cache-Control", "no-cache"
+    mset R5, "headers", R6
+    mset R5, "stream", R14
+    ret R5
 
 do_send:
     call extract_message_text (R12) -> (R13)
@@ -740,6 +805,102 @@ ret_empty:
     ret ""
 .endf
 
+; Process one SSE line from A2A message/stream response
+.func process_a2a_sse_line(ref line, ref acc_buf, ref on_tok)
+    ncall "text.trim" (line) -> (R3)
+    ncall "text.starts_with" (R3, "data:") -> (I0)
+    bz I0, 9f
+    len I1, R3
+    sub I2, I1, 5
+    substr R4, R3, 5, I2
+    ncall "text.trim" (R4) -> (R4)
+    strcmp I3, R4, "[DONE]"
+    bz I3, 9f
+.try bad_j
+    ncall "json.parse" (R4) -> (R5)
+.endtry
+    mget.r R6, R5, "token", null
+    bz.r R6, 9f
+    bufcat acc_buf, R6
+    bz.r on_tok, 9f
+    lnew R7
+    lpush R7, R6
+    call core.call_val (on_tok, R7, null) -> (R8)
+    ret
+bad_j:
+    catch R9
+9:  ret
+.endf
+
+; cl.stream(text, id: ...) { |tok| ... } -> full concatenated text
+.func client_stream(ref self_v, ref args, ref block) -> ref
+    mget.r R3, self_v->core.AilObj.fields, "url", ""
+    mget.r R4, self_v->core.AilObj.fields, "timeout_ms", null
+    call core.to_i64 (R4) -> (I0)
+    call build_send_params (args) -> (R5)
+
+    mnew R6
+    mset R6, "jsonrpc", "2.0"
+    mset R6, "id", 1
+    mset R6, "method", "message/stream"
+    mset R6, "params", R5
+    ncall "json.stringify" (R6, 0) -> (R7)
+
+    mnew R8
+    mset R8, "Content-Type", "application/json"
+    mset R8, "Accept", "text/event-stream"
+    strcat R9, R3, "/"
+.try st_net_err
+    call http.open ("POST", R9, R8, R7, I0) -> (R10)
+.endtry
+    mget I1, R10, "status", 0
+    blt I1, 200, st_http_err
+    bge I1, 300, st_http_err
+
+    bufnew R11, 0                     ; full text accumulator
+    mov R12, ""                       ; line remainder
+.try st_close_err
+rd_l:
+    call http.read_chunk (R10) -> (R13)
+    bz.r R13, rd_eof
+    strcat R12, R12, R13
+sp_l:
+    ncall "text.find" (R12, "\n", 0) -> (I2)
+    blt I2, 0, rd_l
+    substr R14, R12, 0, I2
+    len I3, R12
+    add I4, I2, 1
+    sub I5, I3, I4
+    substr R12, R12, I4, I5
+    call process_a2a_sse_line (R14, R11, block)
+    jmp sp_l
+rd_eof:
+    len I2, R12
+    bz I2, st_done
+    call process_a2a_sse_line (R12, R11, block)
+.endtry
+st_done:
+    call http.close (R10)
+    strcat R15, R11
+    ret R15
+st_close_err:
+    catch R16
+    call http.close (R10)
+    throw R16
+st_net_err:
+    catch R16
+    call core.exc_message (R16) -> (R17)
+    strcat R18, "A2A stream connection error to ", R3, ": ", R17
+    call core.mk_exc ("A2AError", R18) -> (R19)
+    throw R19
+st_http_err:
+    call http.close (R10)
+    tostr R16, I1
+    strcat R17, "A2A stream HTTP error ", R16, " from ", R3
+    call core.mk_exc ("A2AError", R17) -> (R18)
+    throw R18
+.endf
+
 .func client_get_task(ref self_v, ref args, ref block) -> ref
     mget.r R3, self_v->core.AilObj.fields, "url", ""
     mget.r R4, self_v->core.AilObj.fields, "timeout_ms", null
@@ -774,6 +935,8 @@ ret_empty:
     call core.class_def_method (R0, "fetch_card", R1)
     closure client_send () -> (R1)
     call core.class_def_method (R0, "send", R1)
+    closure client_stream () -> (R1)
+    call core.class_def_method (R0, "stream", R1)
     closure client_send_task () -> (R1)
     call core.class_def_method (R0, "send_task", R1)
     closure client_get_task () -> (R1)

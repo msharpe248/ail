@@ -101,12 +101,12 @@ ail version                               Print version
 | Directory | Contents |
 |---|---|
 | [`src/`](src/README.md) | Zero-dependency C11 compiler (`lexer`, `parser`, `ast`, `require` loader, `sema`, `codegen`, CLI/REPL) |
-| [`runtime/ail/`](runtime/ail/README.md) | Layered MLWSVM `0.30.1` runtime modules (`core`, `agent`, `llm`, `mcp`, `skill`, `context`, `budget`, `s1`, `flow`, `router`, `vector`, `a2a`, `a2a_registry`) |
-| [`lib/`](lib/tui.ail) | Standard AIL libraries loaded via bare `require` (starting with `require "tui"` — composable terminal UI & full-screen app framework) |
-| [`examples/`](examples/README.md) | Runnable single-file & multi-file examples ([`support_desk/`](examples/support_desk/README.md), [`a2a_poker_casino/`](examples/a2a_poker_casino/README.md), [`router_demo.ail`](examples/router_demo.ail), [`a2a_registry_demo.ail`](examples/a2a_registry_demo.ail), [`tui_dashboard.ail`](examples/tui_dashboard.ail)), plus mock and Ollama `.ail.env` configs |
+| [`runtime/ail/`](runtime/ail/README.md) | Layered MLWSVM `0.30.1` runtime modules (`core`, `agent`, `llm`, `mcp`, `skill`, `context`, `budget`, `s1`, `flow`, `router`, `memory`, `trace`, `http_mod`, `concurrency`, `vector`, `a2a`, `a2a_registry`) |
+| [`lib/`](lib/tui.ail) | Standard AIL libraries loaded via bare `require`: `tui` (composable terminal UI & apps), `eval` (AI eval suites & model comparison), `test` (`ail test` assertions), `trace_viewer` (`ail trace` TUI viewer) |
+| [`examples/`](examples/README.md) | Runnable single-file & multi-file examples ([`support_desk/`](examples/support_desk/README.md), [`a2a_poker_casino/`](examples/a2a_poker_casino/README.md), [`router_demo.ail`](examples/router_demo.ail), [`a2a_registry_demo.ail`](examples/a2a_registry_demo.ail), [`eval_demo.ail`](examples/eval_demo.ail), [`v06_features_demo.ail`](examples/v06_features_demo.ail), [`tui_dashboard.ail`](examples/tui_dashboard.ail)), plus mock and Ollama `.ail.env` configs |
 | [`docs/`](docs/README.md) | Programming Guide, Class Reference, TUI Guide, Standard Library Reference, Examples Index, and Language Spec |
 | [`syntax/`](syntax/README.md) | Editor syntax highlighting for Vim/Neovim, VS Code/Cursor, Emacs, Nano, and `bat` |
-| [`tests/`](tests/README.md) | End-to-end deterministic test suite (51 tests) and negative compile-time fixtures |
+| [`tests/`](tests/README.md) | End-to-end deterministic test suite (60 tests) + native `ail test` suite ([`core_test.ail`](tests/core_test.ail)) |
 
 ---
 
@@ -114,6 +114,7 @@ ail version                               Print version
 
 ```sh
 make check-examples    # Static verification of every example
-make test              # 51 deterministic compiler, runtime, multi-file, REPL, TUI, Router, MCP, Agent, Flow, RAG, A2A Registry & bundle tests
+make test              # 60 deterministic compiler, runtime, multi-file, REPL, TUI, Router, Eval, Trace, MCP, Agent, Flow, RAG, A2A Registry & bundle tests
+./ail test             # Native AIL unit test runner (*_test.ail)
 make test-ollama       # Live end-to-end Agent, System 1 decide, and SSE streaming tests against local Ollama
 ```

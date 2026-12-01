@@ -1,0 +1,48 @@
+# tests/core_test.ail — Native AIL unit test suite runnable via `./ail test`
+
+require "test"
+
+module MathMixin
+  def double(x)
+    x * 2
+  end
+end
+
+class Calc
+  include MathMixin
+  def quadruple(x)
+    double(double(x))
+  end
+end
+
+test "module and include mixins" do
+  assert_eq(MathMixin.double(7), 14)
+  assert_eq(Calc.new.quadruple(3), 12)
+end
+
+test "Parallel.map preserves input order" do
+  res = Parallel.map([2, 4, 6, 8], concurrency: 2) { |n| n + 1 }
+  assert_eq(res.join(","), "3,5,7,9")
+end
+
+test "Channel FIFO send, receive, and close" do
+  ch = Channel.new
+  ch.send("a").send("b")
+  assert_eq(ch.size, 2)
+  assert_eq(ch.receive, "a")
+  assert_eq(ch.receive, "b")
+  ch.close
+  assert(ch.closed?)
+  assert_eq(ch.receive, nil)
+  assert_raises("RuntimeError") { ch.send("c") }
+end
+
+test "Memory remembers and semantically recalls facts" do
+  m = Memory.new
+  m.remember("Alice works on compiler optimization")
+  m.remember("Bob designs database indexes")
+  hits = m.recall("compiler optimization work", top_k: 1)
+  assert_include(hits[0]["text"], "Alice")
+end
+
+Test.summary

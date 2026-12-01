@@ -1,0 +1,107 @@
+# lib/test.ail — Lightweight built-in unit testing framework for AIL (`ail test`)
+#
+# Usage:
+#   require "test"
+#
+#   test "math works" do
+#     assert_eq(2 + 2, 4)
+#     assert_raises("RuntimeError") { raise "boom" }
+#   end
+#
+#   Test.summary
+
+require "tui"
+
+TEST_STATE = { passed: 0, failed: 0, cases: [] }
+
+def assert(cond, msg = "assertion failed")
+  raise msg unless cond
+  true
+end
+
+def assert_eq(actual, expected, msg = nil)
+  return true if actual == expected
+  detail = msg != nil ? "#{msg}: " : ""
+  raise "#{detail}expected #{expected.inspect}, got #{actual.inspect}"
+end
+
+def assert_neq(actual, unexpected, msg = nil)
+  return true if actual != unexpected
+  detail = msg != nil ? "#{msg}: " : ""
+  raise "#{detail}expected value not equal to #{unexpected.inspect}"
+end
+
+def assert_include(haystack, needle, msg = nil)
+  return true if haystack.include?(needle)
+  detail = msg != nil ? "#{msg}: " : ""
+  raise "#{detail}expected #{haystack.inspect} to include #{needle.inspect}"
+end
+
+def assert_match(str, pat, msg = nil)
+  return true if str.to_s.match?(pat)
+  detail = msg != nil ? "#{msg}: " : ""
+  raise "#{detail}expected #{str.inspect} to match #{pat.inspect}"
+end
+
+def assert_raises(expected_class = nil, msg = nil)
+  raised = false
+  actual_cls = nil
+  begin
+    yield
+  rescue StandardError => e
+    raised = true
+    actual_cls = e.class_name
+  end
+  unless raised
+    detail = msg != nil ? "#{msg}: " : ""
+    raise "#{detail}expected exception#{expected_class != nil ? " #{expected_class}" : ""}, but nothing was raised"
+  end
+  if expected_class != nil && actual_cls != expected_class.to_s
+    detail = msg != nil ? "#{msg}: " : ""
+    raise "#{detail}expected #{expected_class}, got #{actual_cls}"
+  end
+  true
+end
+
+def test(name)
+  t0 = Time.now_ms
+  begin
+    yield
+    dt = Time.now_ms - t0
+    TEST_STATE["passed"] = TEST_STATE["passed"] + 1
+    TEST_STATE["cases"].push({ name: name, ok: true, ms: dt, error: nil })
+    puts "  #{TUI.green("✓")} #{name} #{TUI.dim("(#{dt}ms)")}"
+  rescue StandardError => e
+    dt = Time.now_ms - t0
+    TEST_STATE["failed"] = TEST_STATE["failed"] + 1
+    TEST_STATE["cases"].push({ name: name, ok: false, ms: dt, error: e.message })
+    puts "  #{TUI.red("✗")} #{name} #{TUI.dim("(#{dt}ms)")}"
+    puts "      #{TUI.red("#{e.class_name}: #{e.message}")}"
+  end
+end
+
+class TestRunner
+  def passed
+    TEST_STATE["passed"]
+  end
+
+  def failed
+    TEST_STATE["failed"]
+  end
+
+  def summary(exit_on_fail = true)
+    p = TEST_STATE["passed"]
+    f = TEST_STATE["failed"]
+    tot = p + f
+    puts ""
+    if f == 0
+      puts "#{TUI.badge("PASS", :green)} #{TUI.bold("#{p}/#{tot} tests passed")}"
+    else
+      puts "#{TUI.badge("FAIL", :red)} #{TUI.bold("#{p}/#{tot} passed, #{f} failed")}"
+      OS.exit(1) if exit_on_fail
+    end
+    { passed: p, failed: f, total: tot, ok: f == 0 }
+  end
+end
+
+Test = TestRunner.new

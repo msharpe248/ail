@@ -1,0 +1,287 @@
+; ail.http_mod - First-class HTTP client & non-blocking server module for AIL
+;
+; API:
+;   HTTP.get(url, headers: {}, timeout_ms: 30000) -> {"status", "headers", "body"}
+;   HTTP.post(url, body = "", headers: {}, timeout_ms: 30000) -> {"status", "headers", "body"}
+;   HTTP.request(method, url, body: "", headers: {}, timeout_ms: 30000) -> {"status", "headers", "body"}
+;   HTTP.start(host, port, handler) -> HTTPHandle (.url, .port, .stop)
+
+.module ail.http_mod
+.import ail.core as core
+.import std.http as http
+.export http_get, http_post, http_request, http_start
+
+inited:     .i64 0
+handle_cls: .zero 8
+
+.func wrap_http_resp(ref resp) -> ref
+    mnew R1
+    mget I0, resp, "status", 0
+    call core.mk_int (I0) -> (R2)
+    mset R1, "status", R2
+    mget.r R3, resp, "headers", null
+    bz.r R3, 1f
+    call core.wrap_json (R3) -> (R4)
+    mset R1, "headers", R4
+    jmp 2f
+1:  mnew R4
+    mset R1, "headers", R4
+2:  mget.r R5, resp, "body", ""
+    strcat R6, R5
+    mset R1, "body", R6
+    ret R1
+.endf
+
+.func extract_headers(ref opts) -> ref
+    mnew R1
+    bz.r opts, 9f
+    typeof I0, opts
+    bne I0, 6, 9f
+    mhas I1, opts, "headers"
+    bz I1, 9f
+    mget.r R2, opts, "headers", null
+    bz.r R2, 9f
+    typeof I2, R2
+    bne I2, 6, 9f
+    mkeys R3, R2
+    len I3, R3
+    mov I4, 0
+1:  bge I4, I3, 9f
+    mov R4, R3[I4]
+    inc I4
+    mget.r R5, R2, R4, ""
+    call core.to_str (R5) -> (R6)
+    mset R1, R4, R6
+    jmp 1b
+9:  ret R1
+.endf
+
+.func extract_timeout(ref opts, i64 def_ms) -> i64
+    bz.r opts, 9f
+    typeof I1, opts
+    bne I1, 6, 9f
+    mhas I2, opts, "timeout_ms"
+    bz I2, 9f
+    mget.r R2, opts, "timeout_ms", null
+    bz.r R2, 9f
+    call core.to_i64 (R2) -> (I3)
+    ret I3
+9:  ret def_ms
+.endf
+
+.func do_http_req(ref method, ref url, ref headers, ref body, i64 timeout_ms) -> ref
+.try net_err
+    call http.request (method, url, headers, body, timeout_ms) -> (R5)
+.endtry
+    call wrap_http_resp (R5) -> (R6)
+    ret R6
+net_err:
+    catch R7
+    call core.exc_message (R7) -> (R8)
+    strcat R9, "HTTP ", method, " ", url, " failed: ", R8
+    call core.mk_exc ("RuntimeError", R9) -> (R10)
+    throw R10
+.endf
+
+; HTTP.get(url, opts?)
+.func http_get(ref args) -> ref
+    call core.to_str (args[0]) -> (R1)
+    mov R2, null
+    len I0, args
+    blt I0, 2, 1f
+    mov R2, args[1]
+1:  call extract_headers (R2) -> (R3)
+    call extract_timeout (R2, 30000) -> (I1)
+    call do_http_req ("GET", R1, R3, "", I1) -> (R4)
+    ret R4
+.endf
+
+; HTTP.post(url, body?, opts?)
+.func http_post(ref args) -> ref
+    call core.to_str (args[0]) -> (R1)
+    mov R2, ""
+    mov R3, null
+    mov I2, 0                         ; auto_json flag
+    len I0, args
+    blt I0, 2, do_go
+    mov R4, args[1]
+    blt I0, 3, chk_body
+    mov R3, args[2]
+chk_body:
+    ; If 2 args and args[1] is a map with body/headers/timeout_ms, check; else body is args[1]
+    bz.r R4, do_go
+    typeof I1, R4
+    beq I1, 6, body_json
+    beq I1, 5, body_json
+    call core.to_str (R4) -> (R2)
+    jmp do_go
+body_json:
+    call core.unwrap_json (R4) -> (R5)
+    ncall "json.stringify" (R5, 0) -> (R2)
+    mov I2, 1
+do_go:
+    call extract_headers (R3) -> (R6)
+    bz I2, 1f
+    mhas I3, R6, "Content-Type"
+    bnz I3, 1f
+    mset R6, "Content-Type", "application/json"
+1:  call extract_timeout (R3, 30000) -> (I4)
+    call do_http_req ("POST", R1, R6, R2, I4) -> (R7)
+    ret R7
+.endf
+
+; HTTP.request(method, url, opts?)
+.func http_request(ref args) -> ref
+    call core.to_str (args[0]) -> (R1)
+    call core.to_str (args[1]) -> (R2)
+    mov R3, null
+    len I0, args
+    blt I0, 3, 1f
+    mov R3, args[2]
+1:  call extract_headers (R3) -> (R4)
+    call extract_timeout (R3, 30000) -> (I1)
+    mov R5, ""
+    bz.r R3, 2f
+    typeof I2, R3
+    bne I2, 6, 2f
+    mhas I3, R3, "body"
+    bz I3, 2f
+    mget.r R6, R3, "body", ""
+    typeof I4, R6
+    beq I4, 6, req_json
+    beq I4, 5, req_json
+    call core.to_str (R6) -> (R5)
+    jmp 2f
+req_json:
+    call core.unwrap_json (R6) -> (R7)
+    ncall "json.stringify" (R7, 0) -> (R5)
+    mhas I5, R4, "Content-Type"
+    bnz I5, 2f
+    mset R4, "Content-Type", "application/json"
+2:  call do_http_req (R1, R2, R4, R5, I1) -> (R8)
+    ret R8
+.endf
+
+; ---- HTTP.start(host, port, handler) ----
+
+.func srv_handler_bridge(ref req) -> ref
+    call core.init ()
+    mov R1, UP[0]                     ; user handler closure
+    ; Wrap req map into AIL Hash
+    mnew R2
+    mget.r R3, req, "method", "GET"
+    mset R2, "method", R3
+    mget.r R4, req, "path", "/"
+    mset R2, "path", R4
+    mget.r R5, req, "query", ""
+    mset R2, "query", R5
+    mget.r R6, req, "body", ""
+    strcat R6, R6
+    mset R2, "body", R6
+    mget.r R7, req, "headers", null
+    bz.r R7, 1f
+    call core.wrap_json (R7) -> (R8)
+    mset R2, "headers", R8
+    jmp 2f
+1:  mnew R8
+    mset R2, "headers", R8
+2:  lnew R9
+    lpush R9, R2
+.try h_err
+    call core.call_val (R1, R9, null) -> (R10)
+.endtry
+    typeof I0, R10
+    beq I0, 6, h_map
+    call core.to_str (R10) -> (R11)
+    mnew R12
+    mset R12, "status", 200
+    mnew R13
+    mset R13, "Content-Type", "text/plain; charset=utf-8"
+    mset R12, "headers", R13
+    mset R12, "body", R11
+    ret R12
+h_map:
+    mnew R12
+    mov I1, 200
+    mhas I2, R10, "status"
+    bz I2, 3f
+    mget.r R14, R10, "status", null
+    call core.to_i64 (R14) -> (I1)
+3:  mset R12, "status", I1
+    call extract_headers (R10) -> (R13)
+    mset R12, "headers", R13
+    mget.r R15, R10, "body", ""
+    call core.to_str (R15) -> (R16)
+    mset R12, "body", R16
+    ret R12
+h_err:
+    catch R17
+    call core.exc_message (R17) -> (R18)
+    mnew R12
+    mset R12, "status", 500
+    mnew R13
+    mset R13, "Content-Type", "text/plain"
+    mset R12, "headers", R13
+    mset R12, "body", R18
+    ret R12
+.endf
+
+.func hh_url(ref self_v, ref args, ref block) -> ref
+    mget.r R3, self_v->core.AilObj.fields, "url", ""
+    ret R3
+.endf
+
+.func hh_port(ref self_v, ref args, ref block) -> ref
+    mget.r R3, self_v->core.AilObj.fields, "port", null
+    ret R3
+.endf
+
+.func hh_stop(ref self_v, ref args, ref block) -> ref
+    mget.r R3, self_v->core.AilObj.fields, "__srv_pid__", null
+    bz.r R3, 9f
+    call core.to_i64 (R3) -> (I0)
+    bz I0, 9f
+.try e1
+    kill I0
+.endtry
+    jmp 9f
+e1: catch R9
+9:  ret null
+.endf
+
+.func init_http_cls
+    bnz @inited, 9f
+    call core.mk_class ("HTTPHandle", null) -> (R0)
+    closure hh_url () -> (R1)
+    call core.class_def_method (R0, "url", R1)
+    closure hh_port () -> (R1)
+    call core.class_def_method (R0, "port", R1)
+    closure hh_stop () -> (R1)
+    call core.class_def_method (R0, "stop", R1)
+    mov @handle_cls, R0
+    mov @inited, 1
+9:  ret
+.endf
+
+; HTTP.start(host, port, handler) or HTTP.start(host, port) { |req| ... }
+.func http_start(ref args, ref block) -> ref
+    call init_http_cls ()
+    call core.to_str (args[0]) -> (R10)
+    call core.to_i64 (args[1]) -> (I0)
+    mov R2, block
+    len I1, args
+    blt I1, 3, 1f
+    mov R2, args[2]
+1:  closure srv_handler_bridge (R2) -> (R3)
+    call http.start (R10, I0, R3) -> (I2, I3)
+    tostr R4, I3
+    strcat R5, "http://", R10, ":", R4
+    mov R6, @handle_cls
+    call core.mk_obj (R6) -> (R7)
+    mset R7->core.AilObj.fields, "url", R5
+    call core.mk_int (I3) -> (R8)
+    mset R7->core.AilObj.fields, "port", R8
+    call core.mk_int (I2) -> (R9)
+    mset R7->core.AilObj.fields, "__srv_pid__", R9
+    ret R7
+.endf

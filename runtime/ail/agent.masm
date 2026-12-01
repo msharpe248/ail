@@ -12,6 +12,7 @@
 .import ail.mcp_client as mcpc
 .import ail.skill as skill
 .import ail.context as ctxmod
+.import ail.memory as memmod
 .export init, mk_agent, run_agent
 
 inited:    .i64 0
@@ -153,12 +154,56 @@ ret_orig:
 
 ; ---- Core Agent execution loop ----
 
+.func attach_images_to_last_user(ref msgs, ref images)
+    bz.r images, 9f
+    typeof I0, images
+    bne I0, 5, 9f
+    len I1, images
+    bz I1, 9f
+    len I2, msgs
+    bz I2, 9f
+    ; Find last user message
+    sub I3, I2, 1
+1:  blt I3, 0, 9f
+    mov R2, msgs[I3]
+    mget.r R3, R2, "role", ""
+    strcmp I4, R3, "user"
+    bz I4, found_u
+    sub I3, I3, 1
+    jmp 1b
+found_u:
+    mget.r R4, R2, "content", ""
+    lnew R5
+    mnew R6
+    mset R6, "type", "text"
+    mset R6, "text", R4
+    lpush R5, R6
+    mov I5, 0
+2:  bge I5, I1, done_imgs
+    mov R7, images[I5]
+    inc I5
+    call llm.encode_image_url (R7) -> (R8)
+    mnew R9
+    mset R9, "url", R8
+    mnew R10
+    mset R10, "type", "image_url"
+    mset R10, "image_url", R9
+    lpush R5, R10
+    jmp 2b
+done_imgs:
+    mset R2, "content", R5
+9:  ret
+.endf
+
 .func run_agent(ref ag, ref input_val, ref opts) -> ref
-    enter 4
+    enter 7
     mov.r LOC[0], null                ; on_turn
     mov.r LOC[1], null                ; on_tool_call
     mov.r LOC[2], null                ; on_tool_result
     mov.r LOC[3], null                ; on_guard
+    mov.r LOC[4], null                ; episodic memory object
+    mov.r LOC[5], null                ; multimodal images list
+    mov.r LOC[6], null                ; original user input string
     mov R3, ag->core.AilObj.fields
     mget.r R4, R3, "model", null
     bz.r R4, no_model
@@ -171,8 +216,10 @@ ret_orig:
     mget.r R11, R3, "caps", null
     mget.r R12, R3, "limits", null
     mget.r R13, R3, "returns", null
+    mget.r R15, R3, "memory", null
+    mov.r LOC[4], R15
 
-    ; Resolve or create Context + optional lifecycle callbacks
+    ; Resolve or create Context + optional lifecycle callbacks / memory / images
     mov R14, null
     bz.r opts, mk_fresh_ctx
     typeof I0, opts
@@ -186,6 +233,15 @@ ret_orig:
     mov.r LOC[2], R15
     mget.r R15, opts, "on_guard", null
     mov.r LOC[3], R15
+    mhas I0, opts, "memory"
+    bz I0, chk_imgs_opt
+    mget.r R15, opts, "memory", null
+    mov.r LOC[4], R15
+chk_imgs_opt:
+    mhas I0, opts, "images"
+    bz I0, mk_fresh_ctx
+    mget.r R15, opts, "images", null
+    mov.r LOC[5], R15
 mk_fresh_ctx:
     bnz.r R14, have_ctx
     lnew R15
@@ -221,6 +277,7 @@ lim_done:
     strcmp I5, R17, "escalate"
     bz I5, guard_esc
     mov R16, R18                      ; possibly redacted input
+    mov.r LOC[6], R16
     call ctxmod.append_event (R14, "user", R16, null)
 
     ; 2. Assemble effective tools list (local + skills + MCP clients)
@@ -314,6 +371,20 @@ mcp_add_t:
     jmp mcp_add_t
 
 start_loop:
+    ; Inject recalled episodic memories into system prompt if memory is configured
+    bz.r LOC[4], chk_ret_schema
+    mov R24, LOC[4]
+    mov R25, LOC[6]
+    call memmod.recall_prompt_block (R24, R25) -> (R26)
+    len I6, R26
+    bz I6, chk_ret_schema
+    len I7, R21
+    bz I7, mem_set_sys
+    strcat R21, R21, "\n\n", R26
+    jmp chk_ret_schema
+mem_set_sys:
+    mov R21, R26
+chk_ret_schema:
     ; If returns Schema is specified, instruct model to respond with JSON matching schema
     bz.r R13, loop_ready
     bnisa R13, core.AilSchema, loop_ready
@@ -357,6 +428,12 @@ cm_l:
     jmp cm_l
 
 do_llm:
+    ; Attach multimodal images on turn 1 if provided
+    bne I14, 1, call_llm_now
+    bz.r LOC[5], call_llm_now
+    mov R27, LOC[5]
+    call attach_images_to_last_user (R26, R27)
+call_llm_now:
     call llm.chat (R4, R26, R23, opts) -> (R28)
     ; Track token budget
     mget.r R29, R28, "usage", null
@@ -516,7 +593,11 @@ out_guard_rej:
 
 accept_final:
     call ctxmod.append_event (R14, "assistant", R16, null)
-    call close_all_mcps (R22)
+    bz.r LOC[4], 1f
+    mov R24, LOC[4]
+    mov R25, LOC[6]
+    call memmod.auto_remember (R24, R25, R16)
+1:  call close_all_mcps (R22)
     ret R16
 
 max_turns_err:

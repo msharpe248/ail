@@ -1,0 +1,112 @@
+# examples/v06_features_demo.ail — End-to-end showcase of AIL v0.6.0 platform features
+#
+# Demonstrates:
+#   1. Real `module` / `include` mixins
+#   2. First-class `HTTP.start` / `HTTP.get` / `HTTP.post`
+#   3. Concurrency: `Parallel.map`, `Parallel.all`, actor-backed `Channel.new`
+#   4. Long-term episodic `Memory` + multimodal `images:` + `"has_images"` model routing
+#   5. Durable `Flow` `suspend` & `Flow.resume`
+#   6. Live A2A SSE streaming (`message/stream` + `cl.stream`)
+#   7. Hierarchical `Trace.span` + `Trace.spans`
+#
+# Run:
+#   ./ail run examples/v06_features_demo.ail
+
+# 1. Real module / include mixins
+module Formatting
+  def tag(label, msg)
+    "[#{label}] #{msg}"
+  end
+end
+
+class Reporter
+  include Formatting
+  def report(msg)
+    tag("OK", msg)
+  end
+end
+
+puts "1. mixin:     #{Reporter.new.report("module & include work")}"
+
+# 2. First-class HTTP server + client
+http_srv = HTTP.start("127.0.0.1", 0) do |req|
+  if req["method"] == "POST"
+    { status: 201, body: "echo:#{req["body"]}" }
+  else
+    "hello:#{req["path"]}"
+  end
+end
+begin
+  g = HTTP.get("#{http_srv.url}/ping")
+  p = HTTP.post("#{http_srv.url}/data", { ok: true })
+  puts "2. http:      get=#{g["status"]}:#{g["body"]} post=#{p["status"]}:#{p["body"]}"
+ensure
+  http_srv.stop
+end
+
+# 3. Parallel.map, Parallel.all & Channel
+cubes = Parallel.map([1, 2, 3, 4], concurrency: 2) { |n| n * n * n }
+both = Parallel.all([->() { "alpha" }, ->() { "beta" }])
+ch = Channel.new
+ch.send("msg-1").send("msg-2")
+puts "3. parallel:  cubes=#{cubes.join(",")} all=#{both.join("+")} ch=#{ch.receive},#{ch.receive}"
+ch.close
+
+# 4. Episodic Memory + Multimodal images + has_images LLM router
+$llm[:text]   = { driver: "mock", reply: "Text answer from fast model" }
+$llm[:vision] = { driver: "mock", reply: "Vision model sees a chart" }
+$llm[:auto]   = { driver: "router", routes: [{ when: "has_images", model: "llm.vision" }], default: "llm.text" }
+
+mem = Memory.new
+mem.remember("User deploys on Kubernetes in us-west-2")
+
+agent VisionHelper do
+  model  $llm[:auto]
+  memory mem
+  system "Helpful multimodal assistant."
+end
+
+File.write("/tmp/ail_v06_demo.png", "PNG")
+r_txt = Trace.span("demo_turns") do
+  t = VisionHelper.run("Quick hello")
+  v = VisionHelper.run("Describe chart", images: ["/tmp/ail_v06_demo.png"])
+  "#{t} | #{v}"
+end
+File.delete("/tmp/ail_v06_demo.png")
+recalled = mem.recall("kubernetes cluster region", top_k: 1)
+puts "4. memory:    recalled=#{recalled[0]["text"]} | last_route=#{LLM.last_route} | spans=#{Trace.spans.size}"
+
+# 5. Durable Flow suspend & resume
+flow PurchaseFlow do
+  start :approve
+  node :approve, ->(st) {
+    return suspend("CFO approval needed", { amount: st["amount"] }) if st["amount"] > 500 && !st["approved"]
+    st
+  }
+  node :complete, ->(st) {
+    st["state"] = "completed:#{st["amount"]}"
+    st
+  }
+  edge :approve --> :complete
+end
+
+susp = PurchaseFlow.run({ amount: 900, approved: false }, run_id: "po-1")
+resumed = PurchaseFlow.resume("po-1", { approved: true })
+puts "5. workflow:  suspended=#{susp["suspended"]} reason=#{susp["reason"]} -> resumed=#{resumed["state"]}"
+
+# 6. Live A2A SSE streaming (message/stream + cl.stream)
+$llm[:stream_bot] = { driver: "mock", reply: "Streaming tokens live over A2A SSE" }
+agent StreamBot do
+  model  $llm[:stream_bot]
+  system "You stream replies."
+end
+
+a2a_srv = A2A.start("stream-bot", StreamBot, description: "Streaming A2A test agent")
+begin
+  cl = A2A.connect(a2a_srv)
+  toks = []
+  full = cl.stream("Hello stream!") { |tok| toks.push(tok) }
+  puts "6. a2a_sse:   streaming_cap=#{cl.card["capabilities"]["streaming"]} chunks=#{toks.size} text=#{full}"
+ensure
+  a2a_srv.stop
+end

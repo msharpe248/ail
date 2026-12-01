@@ -10,7 +10,7 @@
 .export AilGuardResult, AilSchema, AilBudget, AilContext, AilDecideVal, AilResReg, AilResource
 .export init, mk_int, mk_float, mk_bool, mk_sym, mk_dur, mk_range, mk_regex
 .export mk_closure, mk_cell, cell_get, cell_set, mk_exc, mk_decide_val
-.export mk_class, class_def_method, mk_obj, mk_schema, mk_tool, mk_guard, mk_context
+.export mk_class, class_def_method, class_include, env_include, mk_obj, mk_schema, mk_tool, mk_guard, mk_context
 .export mk_res_reg, check_expect_entry, raise_expect_errors
 .export is_truthy, to_str, to_i64, to_f64, wrap_json, unwrap_json
 .export exc_matches, exc_message
@@ -257,6 +257,44 @@ stderr_h: .zero 8
     mov R3, cls->AilClass.methods
     mset R3, name, fn
     ret
+.endf
+
+.func class_include(ref cls, ref mod)
+    bz.r cls, 9f
+    bz.r mod, 9f
+    bnisa mod, AilClass, 9f
+    mov R2, cls->AilClass.methods
+    mov R3, mod->AilClass.methods
+    mkeys R4, R3
+    len I0, R4
+    mov I1, 0
+1:  bge I1, I0, 9f
+    mov R5, R4[I1]
+    inc I1
+    mhas I2, R2, R5
+    bnz I2, 1b
+    mget.r R6, R3, R5, null
+    mset R2, R5, R6
+    jmp 1b
+9:  ret
+.endf
+
+.func env_include(ref env, ref mod)
+    bz.r env, 9f
+    bz.r mod, 9f
+    bnisa mod, AilClass, 9f
+    mov R2, mod->AilClass.methods
+    mkeys R3, R2
+    len I0, R3
+    mov I1, 0
+1:  bge I1, I0, 9f
+    mov R4, R3[I1]
+    inc I1
+    mget.r R5, R2, R4, null
+    call mk_closure (R5) -> (R6)
+    call env_def (env, R4, R6)
+    jmp 1b
+9:  ret
 .endf
 
 .func mk_obj(ref cls) -> ref
@@ -992,7 +1030,14 @@ ei_bf:
     seq.f64 I2, F0, b->AilFloat.v
     ret I2
 e_flt:
-    call to_f64 (b) -> (F1)
+    bisa b, AilFloat, ef_bf
+    bisa b, AilInt, ef_bi
+    ret 0
+ef_bf:
+    seq.f64 I2, a->AilFloat.v, b->AilFloat.v
+    ret I2
+ef_bi:
+    cvt.f64.i64 F1, b->AilInt.v
     seq.f64 I2, a->AilFloat.v, F1
     ret I2
 e_bool:
@@ -1500,8 +1545,15 @@ mc_ret:
     ret R4
 mc_name:
     strcmp I1, name, "name"
-    bnz I1, no_method
+    bnz I1, mc_modfn
     ret recv->AilClass.name
+mc_modfn:
+    mov R6, recv->AilClass.methods
+    mhas I2, R6, name
+    bz I2, no_method
+    mget.r R7, R6, name, null
+    calli R7 (recv, args, block) -> (R8)
+    ret R8
 
 ; -- Schema .new(hash) / .json_schema / .validate / .name --
 m_schema:
@@ -2874,7 +2926,7 @@ bred_mk:
 
 b_escalate:
     strcmp I0, name, "escalate"
-    bnz I0, b_sleep
+    bnz I0, b_suspend
     mov R4, "escalated"
     len I1, args
     bz I1, besc_mk
@@ -2884,6 +2936,24 @@ besc_mk:
     mov R3->AilGuardResult.verdict, "escalate"
     mov R3->AilGuardResult.reason, R4
     mov R3->AilGuardResult.value, null
+    ret R3
+
+b_suspend:
+    strcmp I0, name, "suspend"
+    bnz I0, b_sleep
+    mov R4, "suspended"
+    mov R5, null
+    len I1, args
+    bz I1, bsusp_mk
+    call to_str (args[0]) -> (R4)
+    blt I1, 2, bsusp_mk
+    mov R5, args[1]
+bsusp_mk:
+    mnew R3
+    call mk_bool (1) -> (R6)
+    mset R3, "__ail_suspend__", R6
+    mset R3, "reason", R4
+    mset R3, "payload", R5
     ret R3
 
 b_sleep:
@@ -3304,6 +3374,8 @@ es_local:
     strcmp I0, name, "redact"
     bz I0, hb_y
     strcmp I0, name, "escalate"
+    bz I0, hb_y
+    strcmp I0, name, "suspend"
     bz I0, hb_y
     strcmp I0, name, "sleep_ms"
     bz I0, hb_y

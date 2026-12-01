@@ -4,12 +4,14 @@
 
 .module ail.flow
 .import ail.core as core
+.import ail.config as cfg
 .import ail.s1 as s1
 .import ail.context as ctxmod
-.export init, mk_flow, run_flow
+.export init, mk_flow, run_flow, resume_flow
 
 inited:   .i64 0
 flow_cls: .zero 8
+run_seq:  .i64 0
 
 ; Call a node handler (Agent, Tool, Closure, Decide descriptor, or env-bound fn)
 .func invoke_handler(ref handler, ref state_val, ref ctx) -> ref
@@ -86,14 +88,134 @@ cond_yes:
     ret 1
 .endf
 
-; run_flow(flow_obj, initial_state, opts) -> final state / output
-.func run_flow(ref fl, ref init_state, ref opts) -> ref
-    mov R3, fl->core.AilObj.fields
-    mget.r R4, R3, "start", null
-    bz.r R4, no_start
+; ---- Durable Checkpoint Persistence Helpers ----
+
+.func resolve_store_path(ref opts) -> ref
+    bz.r opts, ret_null
+    typeof I0, opts
+    bne I0, 6, ret_null
+    mhas I1, opts, "store"
+    bz I1, ret_null
+    mget.r R1, opts, "store", null
+    bz.r R1, ret_null
+    bisa R1, core.AilResource, from_db
+    call core.to_str (R1) -> (R2)
+    ret R2
+from_db:
+    mov R3, R1->core.AilResource.name
+    call cfg.get_binding_raw ("db", R3) -> (R4)
+    bz.r R4, ret_null
+    mget.r R5, R4, "path", null
+    ret R5
+ret_null:
+    ret null
+.endf
+
+.func save_flow_cp(ref fl_fields, ref store_path, ref run_id, ref rec)
+    ; Store in-memory on the Flow object
+    mhas I0, fl_fields, "_runs"
+    bnz I0, 1f
+    mnew R4
+    mset fl_fields, "_runs", R4
+1:  mget.r R4, fl_fields, "_runs", null
+    mset R4, run_id, rec
+    ; Append JSONL line if durable store_path is configured
+    bz.r store_path, 9f
+    len I1, store_path
+    bz I1, 9f
+    call core.unwrap_json (rec) -> (R5)
+    ncall "json.stringify" (R5, 0) -> (R6)
+    strcat R6, R6, "\n"
+.try wr_err
+    ncall "fs.open" (store_path, "a") -> (R7)
+    ncall "fs.write" (R7, R6)
+    ncall "fs.close" (R7)
+.endtry
+    jmp 9f
+wr_err:
+    catch R8
+9:  ret
+.endf
+
+.func load_flow_cp(ref fl_fields, ref store_path, ref run_id) -> ref
+    mov R3, null
+    ; First check durable JSONL store (latest matching line wins!)
+    bz.r store_path, chk_mem
+    len I0, store_path
+    bz I0, chk_mem
+    ncall "fs.exists" (store_path) -> (I1)
+    bz I1, chk_mem
+.try rd_err
+    ncall "fs.read_file" (store_path) -> (R4)
+.endtry
+    strcat R5, R4
+    ncall "text.lines" (R5) -> (R6)
+    len I2, R6
+    mov I3, 0
+1:  bge I3, I2, chk_found
+    mov R7, R6[I3]
+    inc I3
+    ncall "text.trim" (R7) -> (R7)
+    len I4, R7
+    bz I4, 1b
+.try jp_err
+    ncall "json.parse" (R7) -> (R8)
+.endtry
+    mget.r R9, R8, "run_id", ""
+    strcmp I5, R9, run_id
+    bnz I5, 1b
+    call core.wrap_json (R8) -> (R3)
+    jmp 1b
+jp_err:
+    catch R10
+    jmp 1b
+rd_err:
+    catch R10
+chk_found:
+    bnz.r R3, ret_rec
+chk_mem:
+    mhas I6, fl_fields, "_runs"
+    bz I6, ret_rec
+    mget.r R11, fl_fields, "_runs", null
+    bz.r R11, ret_rec
+    mget.r R3, R11, run_id, null
+ret_rec:
+    ret R3
+.endf
+
+; Core execution engine starting from (start_node, init_state, edge_counts)
+.func run_flow_from(ref fl, ref start_node, ref init_state, ref init_edges, ref opts) -> ref
+    enter 3
+    mov R13, init_edges               ; save param R3 before reusing R3!
+    bnz.r R13, 0f
+    mnew R13
+0:  mov R3, fl->core.AilObj.fields
+    bz.r start_node, no_start
     mget.r R5, R3, "nodes", null      ; map: node_name -> handler_or_null
     mget.r R6, R3, "edges", null      ; list of edge maps: {from, to, cond, invert, max}
     mget.r R7, R3, "env", null        ; defining lexical env (for resolving node handlers by name!)
+
+    ; Resolve store_path and run_id into LOC[0], LOC[1]
+    call resolve_store_path (opts) -> (R24)
+    mov.r LOC[0], R24
+    mov R25, null
+    bz.r opts, gen_id
+    typeof I0, opts
+    bne I0, 6, gen_id
+    mhas I1, opts, "run_id"
+    bz I1, gen_id
+    mget.r R25, opts, "run_id", null
+    bz.r R25, gen_id
+    call core.to_str (R25) -> (R25)
+gen_id:
+    bnz.r R25, have_id
+    mov I1, @run_seq
+    inc I1
+    mov @run_seq, I1
+    tostr R26, I1
+    strcat R25, "run-", R26
+have_id:
+    mov.r LOC[1], R25
 
     ; Context
     mov R8, null
@@ -107,10 +229,9 @@ mk_ctx:
     call ctxmod.new_ctx (R9) -> (R8)
 have_ctx:
 
-    mov R10, R4                       ; current node name
+    mov R10, start_node               ; current node name
     mov R11, init_state               ; current state
     mov R12, init_state               ; last node output (for decide edge routing)
-    mnew R13                          ; edge traversal counts map: edge_idx_str -> i64
     mov I1, 0                         ; total step counter (safety bound = 200)
 
 step_loop:
@@ -148,6 +269,56 @@ exec_node:
     mhas I5, R14, "__decide__"
 do_exec:
     call invoke_handler (R14, R11, R8) -> (R16)
+
+    ; Check if node returned `suspend(reason, payload)`!
+    bz.r R16, post_exec
+    typeof I6, R16
+    bne I6, 6, post_exec
+    mhas I7, R16, "__ail_suspend__"
+    bz I7, post_exec
+    ; Persist durable checkpoint and return suspended descriptor!
+    mget.r R24, R16, "reason", "suspended"
+    mget.r R25, R16, "payload", null
+    mnew R26
+    mov R27, LOC[1]                   ; run_id
+    mset R26, "run_id", R27
+    mget.r R28, R3, "name", ""
+    mset R26, "flow", R28
+    mset R26, "node", R10
+    mset R26, "state", R11
+    ; Box raw i64 edge_counts into AilInt map so unwrap_json/wrap_json handle it cleanly
+    mnew R28
+    mkeys R29, R13
+    len I8, R29
+    mov I9, 0
+bec_l:
+    bge I9, I8, bec_d
+    mov R23, R29[I9]
+    inc I9
+    mget I10, R13, R23, 0
+    call core.mk_int (I10) -> (R22)
+    mset R28, R23, R22
+    jmp bec_l
+bec_d:
+    mset R26, "edge_counts", R28
+    mset R26, "reason", R24
+    mset R26, "payload", R25
+    mset R26, "status", "suspended"
+    mov R29, LOC[0]                   ; store_path
+    call save_flow_cp (R3, R29, R27, R26)
+
+    mnew R30
+    call core.mk_bool (1) -> (R28)
+    mset R30, "suspended", R28
+    mset R30, "run_id", R27
+    call core.mk_sym (R10) -> (R28)
+    mset R30, "node", R28
+    mset R30, "reason", R24
+    mset R30, "payload", R25
+    mset R30, "state", R11
+    ret R30
+
+post_exec:
     mov R12, R16
     ; For non-decide nodes, update state to the node's returned value (unless null)
     bnz I5, pick_edge
@@ -207,6 +378,92 @@ too_many_steps:
     throw R25
 .endf
 
+; run_flow(flow_obj, initial_state, opts) -> final state / suspended hash
+.func run_flow(ref fl, ref init_state, ref opts) -> ref
+    mov R3, fl->core.AilObj.fields
+    mget.r R4, R3, "start", null
+    call run_flow_from (fl, R4, init_state, null, opts) -> (R5)
+    ret R5
+.endf
+
+; resume_flow(flow_obj, run_id, resume_input, opts) -> final state / re-suspended hash
+.func resume_flow(ref fl, ref run_id_val, ref resume_in, ref opts) -> ref
+    mov R4, fl->core.AilObj.fields
+    call core.to_str (run_id_val) -> (R5)
+    call resolve_store_path (opts) -> (R6)
+    call load_flow_cp (R4, R6, R5) -> (R7)
+    bz.r R7, not_found
+
+    mget.r R8, R7, "node", null
+    mget.r R9, R7, "state", null
+    ; Rebuild native i64 edge_counts map
+    mnew R10
+    mget.r R11, R7, "edge_counts", null
+    bz.r R11, merge_in
+    typeof I0, R11
+    bne I0, 6, merge_in
+    mkeys R12, R11
+    len I1, R12
+    mov I2, 0
+ec_l:
+    bge I2, I1, merge_in
+    mov R13, R12[I2]
+    inc I2
+    mget.r R14, R11, R13, null
+    call core.to_i64 (R14) -> (I3)
+    mset R10, R13, I3
+    jmp ec_l
+
+merge_in:
+    bz.r resume_in, do_resume
+    typeof I4, R9
+    bne I4, 6, repl_state
+    typeof I5, resume_in
+    bne I5, 6, set_res_key
+    ; Merge Hash keys into saved state Hash
+    mkeys R15, resume_in
+    len I6, R15
+    mov I7, 0
+mg_l:
+    bge I7, I6, do_resume
+    mov R16, R15[I7]
+    inc I7
+    mget.r R17, resume_in, R16, null
+    mset R9, R16, R17
+    jmp mg_l
+set_res_key:
+    mset R9, "resume_input", resume_in
+    jmp do_resume
+repl_state:
+    mov R9, resume_in
+
+do_resume:
+    ; Ensure opts carries run_id so subsequent suspends keep the same run_id
+    mnew R18
+    bz.r opts, set_rid
+    typeof I8, opts
+    bne I8, 6, set_rid
+    mkeys R19, opts
+    len I9, R19
+    mov I10, 0
+cp_o:
+    bge I10, I9, set_rid
+    mov R20, R19[I10]
+    inc I10
+    mget.r R21, opts, R20, null
+    mset R18, R20, R21
+    jmp cp_o
+set_rid:
+    mset R18, "run_id", R5
+    call run_flow_from (fl, R8, R9, R10, R18) -> (R22)
+    ret R22
+
+not_found:
+    strcat R23, "Flow checkpoint not found for run_id '", R5, "'"
+    call core.mk_exc ("FlowError", R23) -> (R24)
+    throw R24
+.endf
+
 ; ---- Flow AilClass ----
 
 .func flow_run_method(ref self_v, ref args, ref block) -> ref
@@ -221,11 +478,26 @@ too_many_steps:
     ret R5
 .endf
 
+.func flow_resume_method(ref self_v, ref args, ref block) -> ref
+    mov R3, args[0]
+    mov R4, null
+    mov R5, null
+    len I0, args
+    blt I0, 2, 1f
+    mov R4, args[1]
+    blt I0, 3, 1f
+    mov R5, args[2]
+1:  call resume_flow (self_v, R3, R4, R5) -> (R6)
+    ret R6
+.endf
+
 .func init
     bnz @inited, 9f
     call core.mk_class ("Flow", null) -> (R0)
     closure flow_run_method () -> (R1)
     call core.class_def_method (R0, "run", R1)
+    closure flow_resume_method () -> (R2)
+    call core.class_def_method (R0, "resume", R2)
     mov @flow_cls, R0
     mov @inited, 1
 9:  ret

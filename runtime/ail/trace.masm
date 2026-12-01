@@ -1,0 +1,335 @@
+; ail.trace - Structured hierarchical tracing & deterministic LLM record/replay
+;
+; Controlled via CLI (`ail run app.ail --record trace.jsonl` / `--replay trace.jsonl`)
+; or programmatically (`Trace.record(path)`, `Trace.replay(path)`, `Trace.span("name") { ... }`, `Trace.spans`).
+
+.module ail.trace
+.import ail.core as core
+.export init_from_env, begin_span, end_span, record_llm_call, next_replay_llm
+.export trace_span_call, trace_spans_call, trace_record_call, trace_replay_call, trace_clear_call
+
+env_inited:  .i64 0
+span_seq:    .i64 0
+llm_seq:     .i64 0
+replay_idx:  .i64 0
+rec_path:    .zero 8
+rep_path:    .zero 8
+span_stack:  .zero 8
+all_spans:   .zero 8
+replay_list: .zero 8
+
+.func ensure_lists
+    mov R0, @span_stack
+    bnz.r R0, 1f
+    lnew R0
+    mov @span_stack, R0
+1:  mov R1, @all_spans
+    bnz.r R1, 2f
+    lnew R1
+    mov @all_spans, R1
+2:  mov R2, @replay_list
+    bnz.r R2, 9f
+    lnew R2
+    mov @replay_list, R2
+9:  ret
+.endf
+
+.func load_replay_file(ref path)
+    call ensure_lists ()
+    lnew R1
+    mov @replay_list, R1
+    mov @replay_idx, 0
+    bz.r path, 9f
+    len I0, path
+    bz I0, 9f
+    ncall "fs.exists" (path) -> (I1)
+    bz I1, 9f
+.try rd_err
+    ncall "fs.read_file" (path) -> (R2)
+.endtry
+    strcat R3, R2
+    ncall "text.lines" (R3) -> (R4)
+    len I2, R4
+    mov I3, 0
+1:  bge I3, I2, 9f
+    mov R5, R4[I3]
+    inc I3
+    ncall "text.trim" (R5) -> (R5)
+    len I4, R5
+    bz I4, 1b
+.try jp_err
+    ncall "json.parse" (R5) -> (R6)
+.endtry
+    mget.r R7, R6, "type", ""
+    strcmp I5, R7, "llm"
+    bnz I5, 1b
+    lpush R1, R6
+    jmp 1b
+jp_err:
+    catch R8
+    jmp 1b
+rd_err:
+    catch R8
+9:  ret
+.endf
+
+.func init_from_env
+    bnz @env_inited, 9f
+    mov @env_inited, 1
+    call ensure_lists ()
+    ncall "os.env" ("AIL_TRACE_RECORD") -> (R0)
+    bz.r R0, chk_rep
+    len I0, R0
+    bz I0, chk_rep
+    mov @rec_path, R0
+    ; Truncate record file on fresh run
+.try tr_err
+    ncall "fs.write_file" (R0, "")
+.endtry
+    jmp chk_rep
+tr_err:
+    catch R9
+chk_rep:
+    ncall "os.env" ("AIL_TRACE_REPLAY") -> (R1)
+    bz.r R1, 9f
+    len I1, R1
+    bz I1, 9f
+    mov @rep_path, R1
+    call load_replay_file (R1)
+9:  ret
+.endf
+
+.func append_trace_line(ref obj)
+    mov R1, @rec_path
+    bz.r R1, 9f
+    len I0, R1
+    bz I0, 9f
+    call core.unwrap_json (obj) -> (R5)
+    ncall "json.stringify" (R5, 0) -> (R2)
+    strcat R2, R2, "\n"
+.try wr_err
+    ncall "fs.open" (R1, "a") -> (R3)
+    ncall "fs.write" (R3, R2)
+    ncall "fs.close" (R3)
+.endtry
+    jmp 9f
+wr_err:
+    catch R4
+9:  ret
+.endf
+
+; begin_span(name, kind, attrs_map_or_null) -> span token map
+.func begin_span(ref name, ref kind, ref attrs) -> ref
+    call init_from_env ()
+    call ensure_lists ()
+    mov I0, @span_seq
+    inc I0
+    mov @span_seq, I0
+    tostr R3, I0
+    strcat R4, "sp-", R3              ; id
+
+    ; Parent id from top of span_stack
+    mov R5, @span_stack
+    mov R6, null
+    len I1, R5
+    bz I1, 1f
+    sub I2, I1, 1
+    mov R6, R5[I2]
+1:  lpush R5, R4
+
+    ncall "time.monotonic" -> (I3)
+    div I3, I3, 1000000               ; start_ms
+    ncall "time.now" -> (I4)
+    ncall "time.format" (I4, 0) -> (R7)
+
+    mnew R8
+    mset R8, "type", "span"
+    mset R8, "id", R4
+    mset R8, "parent_id", R6
+    mset R8, "name", name
+    mset R8, "kind", kind
+    mset R8, "timestamp", R7
+    mset R8, "_start_ms", I3
+    bz.r attrs, 2f
+    mset R8, "attrs", attrs
+    jmp 3f
+2:  mnew R9
+    mset R8, "attrs", R9
+3:  ret R8
+.endf
+
+; end_span(span_tok, status_str, extra_attrs_or_null)
+.func end_span(ref sp, ref status_str, ref extra)
+    bz.r sp, 9f
+    mov R3, @span_stack
+    len I0, R3
+    bz I0, 1f
+    lpop R4, R3
+1:  ncall "time.monotonic" -> (I1)
+    div I1, I1, 1000000
+    mget I2, sp, "_start_ms", I1
+    sub I3, I1, I2
+    bge I3, 0, 2f
+    mov I3, 0
+2:  mdel sp, "_start_ms"
+    call core.mk_int (I3) -> (R12)
+    mset sp, "duration_ms", R12
+    mset sp, "status", status_str
+
+    bz.r extra, 3f
+    mget.r R5, sp, "attrs", null
+    bz.r R5, 3f
+    typeof I4, extra
+    bne I4, 6, 3f
+    mkeys R7, extra
+    len I5, R7
+    mov I6, 0
+4:  bge I6, I5, 3f
+    mov R8, R7[I6]
+    inc I6
+    mget.r R9, extra, R8, null
+    mset R5, R8, R9
+    jmp 4b
+
+3:  mov R10, @all_spans
+    lpush R10, sp
+    call append_trace_line (sp)
+9:  ret
+.endf
+
+; Record an LLM call into the cassette JSONL file (when --record is active)
+.func record_llm_call(ref binding_name, ref resp)
+    call init_from_env ()
+    mov R2, @rec_path
+    bz.r R2, 9f
+    len I0, R2
+    bz I0, 9f
+    mov I1, @llm_seq
+    inc I1
+    mov @llm_seq, I1
+    mnew R3
+    mset R3, "type", "llm"
+    call core.mk_int (I1) -> (R8)
+    mset R3, "seq", R8
+    mset R3, "binding", binding_name
+    mget.r R4, resp, "model", binding_name
+    mset R3, "model", R4
+    mget.r R5, resp, "content", ""
+    mset R3, "content", R5
+    mget.r R6, resp, "tool_calls", null
+    bnz.r R6, 1f
+    lnew R6
+1:  mset R3, "tool_calls", R6
+    mget.r R7, resp, "usage", null
+    bnz.r R7, 2f
+    mnew R7
+2:  call core.wrap_json (R7) -> (R9)
+    mset R3, "usage", R9
+    call append_trace_line (R3)
+9:  ret
+.endf
+
+; Check if replay mode has a recorded LLM response; returns normalized response map or null
+.func next_replay_llm(ref binding_name) -> ref
+    call init_from_env ()
+    mov R1, @rep_path
+    bz.r R1, ret_null
+    len I0, R1
+    bz I0, ret_null
+    mov R2, @replay_list
+    len I1, R2
+    mov I2, @replay_idx
+    bge I2, I1, ret_null
+    mov R3, R2[I2]
+    inc I2
+    mov @replay_idx, I2
+
+    mnew R4
+    mget.r R5, R3, "content", ""
+    mset R4, "content", R5
+    mget.r R6, R3, "tool_calls", null
+    bnz.r R6, 1f
+    lnew R6
+1:  mset R4, "tool_calls", R6
+    mget.r R7, R3, "usage", null
+    bnz.r R7, 2f
+    mnew R7
+    mset R7, "prompt_tokens", 0
+    mset R7, "completion_tokens", 0
+    mset R7, "total_tokens", 0
+2:  mset R4, "usage", R7
+    mget.r R8, R3, "model", binding_name
+    mset R4, "model", R8
+    mset R4, "replayed", true
+    ret R4
+ret_null:
+    ret null
+.endf
+
+; ---- Public AIL `Trace.*` API ----
+
+; Trace.span(name, attrs?) { ... }
+.func trace_span_call(ref args, ref block) -> ref
+    call core.to_str (args[0]) -> (R2)
+    mov R3, null
+    len I0, args
+    blt I0, 2, 1f
+    mov R3, args[1]
+1:  call begin_span (R2, "custom", R3) -> (R4)
+    lnew R5
+.try sp_err
+    call core.call_val (block, R5, null) -> (R6)
+.endtry
+    call end_span (R4, "ok", null)
+    ret R6
+sp_err:
+    catch R7
+    call core.exc_message (R7) -> (R8)
+    mnew R9
+    mset R9, "error", R8
+    call end_span (R4, "error", R9)
+    throw R7
+.endf
+
+.func trace_spans_call() -> ref
+    call init_from_env ()
+    call ensure_lists ()
+    mov R0, @all_spans
+    ret R0
+.endf
+
+.func trace_record_call(ref args) -> ref
+    call ensure_lists ()
+    mov @env_inited, 1
+    call core.to_str (args[0]) -> (R1)
+    mov @rec_path, R1
+    len I0, R1
+    bz I0, 9f
+.try tr_e
+    ncall "fs.write_file" (R1, "")
+.endtry
+    jmp 9f
+tr_e:
+    catch R9
+9:  ret null
+.endf
+
+.func trace_replay_call(ref args) -> ref
+    call ensure_lists ()
+    mov @env_inited, 1
+    call core.to_str (args[0]) -> (R1)
+    mov @rep_path, R1
+    call load_replay_file (R1)
+    ret null
+.endf
+
+.func trace_clear_call() -> ref
+    lnew R0
+    mov @all_spans, R0
+    lnew R1
+    mov @span_stack, R1
+    mov @span_seq, 0
+    mov @llm_seq, 0
+    mov @replay_idx, 0
+    ret null
+.endf

@@ -388,6 +388,34 @@ Standard library for composable Terminal UIs ([full guide in `TUI.md`](TUI.md)).
 - **Layouts & Widgets:** `TUI.box`, `TUI.panel`, `TUI.hstack`, `TUI.vstack`, `TUI.rule`, `TUI.columns`, `TUI.status_bar`, `TUI.table`, `TUI.kv`, `TUI.progress`, `TUI.bar_chart`, `TUI.sparkline`, `TUI.tree`, `TUI.markdown`, `TUI.spinner`/`TUI.spin`, `TUI.chat_msg`, `TUI.tool_call`, `TUI.tool_result`.
 - **Interactive Terminal & Apps:** `TUI.size`, `TUI.tty?`, `TUI.alt_screen`, `TUI.raw_mode`, `TUI.read_key`, `TUI.prompt`, `TUI.confirm`, `TUI.select`, `TUI.multi_select`, and `TUI.app` (`TuiApp` full-screen event loop).
 
+### `HTTP` & `HTTPHandle`
+First-class HTTP client and non-blocking embedded server (obeys tool `capabilities net:` sandboxes).
+- `HTTP.get(url, headers: {}, timeout_ms: 30000)` → `Hash{"status", "headers", "body"}`
+- `HTTP.post(url, body = "", headers: {}, timeout_ms: 30000)` → `Hash` (auto-JSON-encodes `Hash`/`Array` bodies)
+- `HTTP.request(method, url, body: "", headers: {}, timeout_ms: 30000)` → `Hash`
+- `HTTP.start(host, port, handler?) { |req| ... }` → `HTTPHandle` (`.url`, `.port`, `.stop`)
+
+### `Parallel` & `Channel`
+Actor-backed concurrency primitives.
+- `Parallel.map(items, concurrency: 8) { |x| ... }` → ordered `Array` of results from bounded worker processes
+- `Parallel.all([fn1, fn2, ...], concurrency: 8)` → ordered `Array` of results
+- `Channel.new` → `Channel` (`.send(val)`, `.receive(timeout_ms = -1)`, `.try_receive`, `.close`, `.closed?`, `.size`)
+
+### `Memory`
+Long-term episodic memory combining semantic vector recall (`vec.cosine`) with optional JSONL persistence.
+- `Memory.new(embedder: nil, path: nil, db: nil, auto_save: true)` → `Memory`
+- `mem.remember(fact, meta = nil)`, `mem.recall(query, top_k: 5)`, `mem.all`, `mem.size`, `mem.clear`
+- Attach to any `agent` via `memory my_mem` or `Agent.run(prompt, memory: my_mem)` for automatic recall & saving.
+
+### `Trace`
+Hierarchical span tracing and deterministic offline LLM record/replay (`ail run --record f.jsonl` / `--replay f.jsonl` / `ail trace f.jsonl`).
+- `Trace.span(name, attrs = nil) { ... }` → executes block inside a timed child span
+- `Trace.spans` → `Array[Hash]` of recorded spans; `Trace.record(path)`, `Trace.replay(path)`, `Trace.clear`
+
+### `Eval` (`require "eval"`) & `Test` (`require "test"`)
+- `Eval.define(name, target:, threshold: 0.8, concurrency: 4) { |e| e.add_case(...); e.dataset(path); e.grader(...); e.llm_judge(...) }` → `EvalSuite` (`.run`, `Eval.compare(...)`), integrated with `ail eval`.
+- `test("name") { assert_eq(a, b) }`, `assert`, `assert_neq`, `assert_include`, `assert_match`, `assert_raises`, `Test.summary`, integrated with `ail test`.
+
 ---
 
 ## 8. AI & Protocol Classes
@@ -537,6 +565,7 @@ Client, embedded server, and registry API for Agent-to-Agent (A2A) HTTP communic
 | `cl.url` | `String` | Base URL of the connected A2A agent |
 | `cl.card` (alias `cl.fetch_card()`) | `Hash` | Fetches `/.well-known/agent-card.json` (falling back to `/.well-known/agent.json` on 404) and returns parsed Agent Card; raises `A2AError` on failure |
 | `cl.send(text, id: ...)` | `String` | Sends JSON-RPC `message/send` and returns the agent's text reply; raises `A2AError` on connection, HTTP, RPC, or task failure |
+| `cl.stream(text, id: ...) { \|tok\| ... }` | `String` | Sends JSON-RPC `message/stream`, yields live SSE tokens to the block as they arrive, and returns the full concatenated reply |
 | `cl.send_task(text, id: ...)` | `Hash` | Sends `message/send` and returns the full A2A Task object |
 | `cl.get_task(id)` | `Hash` | Fetches task status/result via `tasks/get` |
 | `cl.cancel(id)` | `Hash` | Cancels a task via `tasks/cancel` |
