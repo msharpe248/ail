@@ -36,17 +36,19 @@
    ;; AI DSL directives
    (cons (regexp-opt
           '("config" "errors" "field" "param" "returns" "capabilities" "limits"
-            "model" "system" "tools" "mcp" "skills" "guards" "context_view"
+            "model" "system" "tools" "mcp" "skills" "guards" "context_view" "memory"
             "check_input" "check_output" "check_tool"
             "instructions" "choice" "score" "prob"
-            "start" "node" "edge" "expose" "resource" "prompt" "handle")
+            "start" "node" "edge" "expose" "resource" "prompt" "handle" "handler" "description"
+            "route" "fallback" "semantic" "using" "confidence")
           'words)
          'font-lock-preprocessor-face)
    ;; Builtins
    (cons (regexp-opt
-          '("puts" "print" "eputs" "gets" "sleep_ms"
-            "budget" "read_only" "read_write"
-            "allow" "reject" "redact" "escalate")
+          '("puts" "print" "eputs" "gets" "read_bytes" "sleep_ms"
+            "budget" "read_only" "read_write" "suspend"
+            "allow" "reject" "redact" "escalate"
+            "assert" "assert_eq" "assert_neq" "assert_include" "assert_match" "assert_raises")
           'words)
          'font-lock-builtin-face)
    ;; Constants
@@ -55,13 +57,16 @@
    ;; Built-in types & modules
    (cons (regexp-opt
           '("Int" "Float" "Decimal" "Bool" "String" "Array" "Hash" "Range" "Regex"
-            "Symbol" "Duration" "Any" "Enum"
-            "Context" "LogView" "Knowledge" "MCP" "A2A" "Config"
-            "File" "Files" "Path" "OS" "JSON" "Env" "Time" "Math" "Random"
+            "Symbol" "Duration" "Any" "Enum" "Optional"
+            "Context" "LogView" "Knowledge" "Memory" "Trace"
+            "HTTP" "HTTPHandle" "Parallel" "Channel" "TUI" "Eval" "Test" "Router" "LLM"
+            "MCP" "MCPClient" "A2A" "A2AClient" "A2AHandle" "A2ARegistry" "A2ARegistryHandle"
+            "Config" "File" "Files" "Path" "OS" "JSON" "Env" "Time" "Math" "Random"
+            "Agent" "Flow" "Schema" "Tool" "Guard" "GuardResult" "Budget"
             "RuntimeError" "TypeError" "NoMethodError" "KeyError" "SchemaError"
             "PermissionError" "BudgetExceeded" "GuardViolation" "GuardEscalation"
             "ConfigError" "LLMError" "System1Error" "MCPError" "A2AError" "ToolError"
-            "EmbedderError" "VectorError" "FlowError")
+            "EmbedderError" "VectorError" "FlowError" "RouterError")
           'words)
          'font-lock-type-face)
    ;; Function & class/AI construct names

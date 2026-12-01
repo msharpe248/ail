@@ -12,13 +12,13 @@ color brightmagenta "\<(def|end|class|module|include|expect|require|require_rela
 color brightcyan "\<(schema|tool|guard|skill|decide|agent|flow|router|within|retry_up_to|mcp_server|a2a_agent)\>"
 
 # AI DSL directives
-color cyan "\<(config|errors|field|param|returns|capabilities|limits|model|system|tools|mcp|skills|guards|context_view|check_input|check_output|check_tool|instructions|choice|score|prob|start|node|edge|expose|resource|prompt|handle)\>"
+color cyan "\<(config|errors|field|param|returns|capabilities|limits|model|system|tools|mcp|skills|guards|context_view|memory|check_input|check_output|check_tool|instructions|choice|score|prob|start|node|edge|expose|resource|prompt|handle|handler|description|route|fallback|semantic|using|confidence)\>"
 
 # Builtins
-color yellow "\<(puts|print|eputs|gets|sleep_ms|budget|read_only|read_write|allow|reject|redact|escalate)\>"
+color yellow "\<(puts|print|eputs|gets|read_bytes|sleep_ms|budget|read_only|read_write|suspend|allow|reject|redact|escalate|assert|assert_eq|assert_neq|assert_include|assert_match|assert_raises)\>"
 
 # Types, stdlib modules & exceptions
-color green "\<(Int|Float|Decimal|Bool|String|Array|Hash|Range|Regex|Symbol|Duration|Any|Enum|Context|LogView|Knowledge|MCP|A2A|Config|File|Files|Path|OS|JSON|Env|Time|Math|Random|RuntimeError|TypeError|NoMethodError|KeyError|SchemaError|PermissionError|BudgetExceeded|GuardViolation|GuardEscalation|ConfigError|LLMError|System1Error|MCPError|A2AError|ToolError|EmbedderError|VectorError|FlowError)\>"
+color green "\<(Int|Float|Decimal|Bool|String|Array|Hash|Range|Regex|Symbol|Duration|Any|Enum|Optional|Context|LogView|Knowledge|Memory|Trace|HTTP|HTTPHandle|Parallel|Channel|TUI|Eval|Test|Router|LLM|MCP|MCPClient|A2A|A2AClient|A2AHandle|A2ARegistry|A2ARegistryHandle|Config|File|Files|Path|OS|JSON|Env|Time|Math|Random|Agent|Flow|Schema|Tool|Guard|GuardResult|Budget|RuntimeError|TypeError|NoMethodError|KeyError|SchemaError|PermissionError|BudgetExceeded|GuardViolation|GuardEscalation|ConfigError|LLMError|System1Error|MCPError|A2AError|ToolError|EmbedderError|VectorError|FlowError|RouterError)\>"
 
 # Constants, symbols & instance variables
 color brightyellow "\<(true|false|nil|self)\>"
@@ -26,8 +26,8 @@ color magenta ":[a-zA-Z_][a-zA-Z0-9_]*[?!]?"
 color brightblue "@[a-zA-Z_][a-zA-Z0-9_]*"
 color brightcyan "\$(llm|s1|embedder|db|vector_db|mcp|skills|a2a)\>"
 
-# Numbers, decimals & durations
-color brightred "\<[0-9][0-9_]*(\.[0-9_]+)?(\.(ms|s|m|h)|d)?\>"
+# Numbers, hex, decimals & durations
+color brightred "\<(0[xX][0-9a-fA-F_]+|[0-9][0-9_]*(\.[0-9_]+)?(\.(ms|s|m|h)|d)?)\>"
 
 # Flow arrow
 color brightcyan "-->"

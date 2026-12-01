@@ -31,24 +31,28 @@ syn keyword ailAIKeyword    within retry_up_to mcp_server a2a_agent
 
 " AI DSL directives (contextual keywords inside blocks)
 syn keyword ailAIDirective  config errors field param returns capabilities limits
-syn keyword ailAIDirective  model system tools mcp skills guards context_view
+syn keyword ailAIDirective  model system tools mcp skills guards context_view memory
 syn keyword ailAIDirective  check_input check_output check_tool
 syn keyword ailAIDirective  instructions choice score prob
-syn keyword ailAIDirective  start node edge expose resource prompt handle
+syn keyword ailAIDirective  start node edge expose resource prompt handle handler description
+syn keyword ailAIDirective  route fallback semantic using confidence
 
 " Global builtins & guard/capability constructors
-syn keyword ailBuiltin      puts print eputs gets sleep_ms
-syn keyword ailBuiltin      budget read_only read_write
+syn keyword ailBuiltin      puts print eputs gets read_bytes sleep_ms
+syn keyword ailBuiltin      budget read_only read_write suspend
 syn keyword ailBuiltin      allow reject redact escalate
+syn keyword ailBuiltin      assert assert_eq assert_neq assert_include assert_match assert_raises
 
 " Built-in modules, AI runtime types, primitive types & exceptions
-syn keyword ailType         Int Float Decimal Bool String Array Hash Range Regex Symbol Duration Any Enum
-syn keyword ailType         Context LogView Knowledge MCP A2A Config File Files Path OS JSON Env Time Math Random
-syn keyword ailType         Agent Flow Schema Tool Guard GuardResult
+syn keyword ailType         Int Float Decimal Bool String Array Hash Range Regex Symbol Duration Any Enum Optional
+syn keyword ailType         Context LogView Knowledge Memory Trace HTTP HTTPHandle Parallel Channel
+syn keyword ailType         TUI Eval Test Router LLM MCP MCPClient A2A A2AClient A2AHandle A2ARegistry A2ARegistryHandle
+syn keyword ailType         Config File Files Path OS JSON Env Time Math Random
+syn keyword ailType         Agent Flow Schema Tool Guard GuardResult Budget
 syn keyword ailExceptionCls RuntimeError TypeError NoMethodError KeyError SchemaError
 syn keyword ailExceptionCls PermissionError BudgetExceeded GuardViolation GuardEscalation
 syn keyword ailExceptionCls ConfigError LLMError System1Error MCPError A2AError ToolError
-syn keyword ailExceptionCls EmbedderError VectorError FlowError
+syn keyword ailExceptionCls EmbedderError VectorError FlowError RouterError
 
 " Function / method / class / AI construct names after declaration keyword
 syn match   ailFunctionName "\<\(def\)\s\+\zs[a-zA-Z_][a-zA-Z0-9_]*[?!]\?"
@@ -66,7 +70,7 @@ syn match   ailSymbol       "\(^\|[^:a-zA-Z0-9_]\)\zs:[a-zA-Z_][a-zA-Z0-9_]*[?!]
 syn match   ailDuration     "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\.\(ms\|s\|m\|h\)\>"
 syn match   ailDecimal      "\<\d[0-9_]*\(\.\d[0-9_]*\)\?d\>"
 syn match   ailFloat        "\<\d[0-9_]*\.\d[0-9_]*\([eE][+-]\?\d\+\)\?\>"
-syn match   ailInteger      "\<\d[0-9_]*\>"
+syn match   ailInteger      "\<\(0[xX][0-9a-fA-F_]\+\|\d[0-9_]*\)\>"
 
 " Operators (including flow arrow -->, lambda ->, hash rocket =>, regex =~ / !~, ranges)
 syn match   ailFlowArrow    "-->"

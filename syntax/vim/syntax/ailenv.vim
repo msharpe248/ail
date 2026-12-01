@@ -12,7 +12,7 @@ set cpo&vim
 
 syn match   ailEnvComment  "#.*$" contains=@Spell
 syn keyword ailEnvSecret   secret
-syn match   ailEnvKind     "\<\(llm\|s1\|embedder\|db\|vector_db\|mcp\|skills\)\." nextgroup=ailEnvBinding
+syn match   ailEnvKind     "\<\(llm\|s1\|embedder\|db\|vector_db\|mcp\|skills\|a2a\)\." nextgroup=ailEnvBinding
 syn match   ailEnvBinding  "[a-zA-Z_][a-zA-Z0-9_-]*" contained
 syn match   ailEnvVar      contained "\${[A-Za-z_][A-Za-z0-9_]*}"
 syn match   ailEnvEscape   contained "\\[\"\\/bfnrt]"

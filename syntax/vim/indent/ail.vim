@@ -12,7 +12,7 @@ if exists("*GetAilIndent")
   finish
 endif
 
-let s:open_re = '^\s*\(def\|class\|module\|expect\|schema\|tool\|guard\|skill\|decide\|agent\|flow\|within\|retry_up_to\|mcp_server\|a2a_agent\|if\|elsif\|else\|unless\|case\|when\|while\|until\|begin\|rescue\|ensure\|errors\)\>'
+let s:open_re = '^\s*\(def\|class\|module\|expect\|schema\|tool\|guard\|skill\|decide\|agent\|flow\|router\|within\|retry_up_to\|mcp_server\|a2a_agent\|if\|elsif\|else\|unless\|case\|when\|while\|until\|begin\|rescue\|ensure\|errors\)\>'
 let s:do_re   = '\<do\>\(\s*|[^|]*|\)\?\s*\(#.*\)\?$'
 let s:mid_re  = '^\s*\(elsif\|else\|when\|rescue\|ensure\|errors\)\>'
 let s:end_re  = '^\s*end\>'
